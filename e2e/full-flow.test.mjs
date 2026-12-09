@@ -104,6 +104,7 @@ await run('4 rotate now again',async()=>{
 await run('5 stars + note',async()=>{
  await starAndNote();
  await hostClick('Rotate now');
+ await waitAll(k=>k.some(x=>x==='rotate'),10000);
  const ks3=await waitAll(k=>k.filter(x=>x==='round').length>=2,25000);
  await starAndNote();
  const noteVal=await a.getByLabel(/Private note about/).count();
