@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { FakeZoomAdapter } from './adapter';
 import { Orchestrator, type OrchestratorState, type Settings } from './orchestrator';
 
-const settings = (o: Partial<Settings> = {}): Settings => ({ minutes: 2, seatChangeSeconds: 15, strategy: 'return', ...o });
+const settings = (o: Partial<Settings> = {}): Settings => ({ minutes: 2, seatChangeSeconds: 15, strategy: 'return', roomSize: 2, rounds: 99, ...o });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 20000) {
   const t0 = Date.now();
@@ -96,6 +96,39 @@ describe('Orchestrator (return strategy)', () => {
     orch!.end();
     await until(() => t.state.phase === 'finished');
     await until(() => !t.fake.isOpen);
+  });
+});
+
+describe('Orchestrator (groups)', () => {
+  it('9 people, rooms of 3, 4 rounds: 3 rooms of 3 each round, nobody left out', async () => {
+    const t = await setup(1000, 9, settings({ roomSize: 3, rounds: 4 }));
+    orch!.start();
+    await until(() => t.state?.phase === 'finished');
+    expect(t.state.totalRounds).toBe(4);
+    expect(t.fake.history).toHaveLength(4);
+    for (const h of t.fake.history) {
+      const rooms = h.rooms.filter((r) => r.length);
+      expect(rooms.map((r) => r.length)).toEqual([3, 3, 3]);
+      expect(new Set(h.rooms.flat()).size).toBe(9);
+    }
+    for (const g of t.state.rounds) expect(g.flat()).toHaveLength(9);
+    expect(t.state.mainRoom.every((m) => m.length === 0)).toBe(true);
+    expect(t.fake.isOpen).toBe(false);
+  });
+
+  it('10 people, rooms of 4: sizes 4,3,3', async () => {
+    const t = await setup(1000, 10, settings({ roomSize: 4, rounds: 2 }));
+    orch!.start();
+    await until(() => t.state?.phase === 'finished');
+    for (const h of t.fake.history) expect(h.rooms.filter((r) => r.length).map((r) => r.length).sort()).toEqual([3, 3, 4]);
+  });
+
+  it('direct strategy with groups of 3 assigns everyone every round', async () => {
+    const t = await setup(1000, 9, settings({ roomSize: 3, rounds: 2, strategy: 'direct' }));
+    orch!.start();
+    await until(() => t.state?.phase === 'finished');
+    expect(t.state.totalRounds).toBe(2);
+    expect(t.fake.calls.filter((c) => c === 'createRooms')).toHaveLength(1);
   });
 });
 

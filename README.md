@@ -56,4 +56,4 @@ Tests: `npm test` (pairing algorithm + event service). Browser test: see `e2e/`.
 
 The same rotation can run inside a Zoom meeting using breakout rooms, with no video served by us.
 The host opens the Speed Meet Zoom App in the meeting; participants install nothing.
-Setup and usage: [docs-zoom-setup.md](docs-zoom-setup.md). Demo without Zoom: `/zoom?fake=1&speed=20`.
+Setup and usage: [docs-zoom-setup.md](docs-zoom-setup.md). Demo without Zoom: `/zoom?fake=1&speed=20`. Rooms can hold 2 to 6 people; the host sets a total time budget and sees how many rounds fit and how many people each person will meet.

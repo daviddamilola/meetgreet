@@ -1,16 +1,17 @@
-import { buildSchedule } from '../../../shared/pairing';
-import type { Pair } from '../../../shared/types';
+import { buildGroupSchedule, type Group } from '../../../shared/grouping';
 import type { ZoomAdapter, ZoomParticipant } from './adapter';
 
 export type Strategy = 'return' | 'direct';
-export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy }
+export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy; roomSize: number; rounds: number }
 export type Phase = 'idle' | 'opening' | 'running' | 'paused' | 'closing' | 'waitingReturn' | 'finished' | 'error';
 export interface LogLine { at: number; level: 'info' | 'warn' | 'error'; text: string }
 export interface OrchestratorState {
   phase: Phase;
   roundIndex: number;
   totalRounds: number;
-  rounds: Pair[][];
+  rounds: Group[][];
+  /** per round: ids who stay in the main room (groups of one) */
+  mainRoom: string[][];
   endsAt: number | null;
   pausedRemainingMs?: number;
   log: LogLine[];
@@ -25,7 +26,7 @@ export interface OrchestratorOpts {
 }
 
 type Wake = 'expire' | 'rotate' | 'closed' | 'end' | 'pause' | 'resume';
-interface EffPair { a: string; b: string; ids: [string, string] } // current UUIDs
+interface EffGroup { uuids: string[]; ids: string[] } // current UUIDs + original ids
 
 export class Orchestrator {
   private s: OrchestratorState;
@@ -49,8 +50,10 @@ export class Orchestrator {
     this.returnTimeoutMs = 60000 / this.speed;
     const people: Record<string, ZoomParticipant> = {};
     for (const p of participants) { people[p.participantUUID] = { ...p }; this.cur[p.participantUUID] = p.participantUUID; }
-    const rounds = buildSchedule(participants.map((p) => p.participantUUID), 'zoom');
-    this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, endsAt: null, log: [], people, absent: [] };
+    const size = Math.max(2, Math.min(6, Math.floor(settings.roomSize || 2)));
+    const rounds = buildGroupSchedule(participants.map((p) => p.participantUUID), size, Math.max(1, Math.floor(settings.rounds || 1)), 1);
+    const mainRoom = rounds.map((r) => r.filter((g) => g.length < 2).flat());
+    this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, mainRoom, endsAt: null, log: [], people, absent: [] };
   }
 
   get state() { return this.s; }
@@ -183,16 +186,17 @@ export class Orchestrator {
     this.emit();
   }
 
-  private effectivePairs(r: number): { pairs: EffPair[]; present: string[] } {
-    const pairs: EffPair[] = [];
-    for (const p of this.s.rounds[r]) {
-      if (p.b === null) continue;
-      const a = this.cur[p.a]; const b = this.cur[p.b];
-      if (a && b) pairs.push({ a, b, ids: [p.a, p.b] });
-      else if (a || b) this.log('warn', `${this.nm(a ? p.b : p.a)} is missing, so ${this.nm(a ? p.a : p.b)} gets a breather this round.`);
+  private effectiveGroups(r: number): { groups: EffGroup[]; present: string[] } {
+    const groups: EffGroup[] = [];
+    for (const g of this.s.rounds[r]) {
+      if (g.length < 2) continue;
+      const here = g.filter((id) => this.cur[id]);
+      const missing = g.filter((id) => !this.cur[id]);
+      if (here.length >= 2) groups.push({ uuids: here.map((id) => this.cur[id] as string), ids: here });
+      else if (here.length === 1) this.log('warn', `${this.nm(missing[0])} is missing, so ${this.nm(here[0])} stays in the main room this round.`);
     }
     const present = Object.keys(this.s.people).map((id) => this.cur[id]).filter((u): u is string => !!u);
-    return { pairs, present };
+    return { groups, present };
   }
   private nm(id: string) { return this.s.people[id]?.screenName ?? id; }
 
@@ -216,13 +220,13 @@ export class Orchestrator {
     this.setPhase('opening');
     await this.refreshPeople();
     if (this.stopped) return;
-    const { pairs, present } = this.effectivePairs(r);
-    if (pairs.length === 0) { this.log('warn', `Round ${r + 1} has nobody to pair; skipping.`); return; }
-    const names = pairs.map((_, i) => `Chat ${i + 1}`);
+    const { groups, present } = this.effectiveGroups(r);
+    if (groups.length === 0) { this.log('warn', `Round ${r + 1} has nobody to group; skipping.`); return; }
+    const names = groups.map((_, i) => `Room ${i + 1}`);
     this.log('info', `Round ${r + 1}: creating ${names.length} rooms.`);
     this.rooms = (await this.adapter.createRooms(names)).map((x) => ({ uuid: x.uuid, name: x.name }));
     if (this.rooms.length < names.length) throw new Error(`Zoom created ${this.rooms.length} rooms, expected ${names.length}.`);
-    await this.assignAll(pairs.flatMap((p, i) => { const room = this.roomFor(i, names).uuid; return [{ uuid: p.a, room }, { uuid: p.b, room }]; }));
+    await this.assignAll(groups.flatMap((g, i) => { const room = this.roomFor(i, names).uuid; return g.uuids.map((uuid) => ({ uuid, room })); }));
     if (this.stopped) return;
     await this.adapter.configure({
       automaticallyMoveParticipantsIntoRooms: true, closeAfter: this.settings.minutes, countDown: this.settings.seatChangeSeconds,
@@ -271,17 +275,17 @@ export class Orchestrator {
     this.setPhase('opening', t0 + this.seatMs());
     await this.refreshPeople();
     if (this.stopped) return;
-    const { pairs } = this.effectivePairs(r);
+    const { groups } = this.effectiveGroups(r);
     if (r === 0) {
-      const k = Math.max(1, Math.floor(Object.keys(this.s.people).length / 2));
-      const names = Array.from({ length: k }, (_, i) => `Chat ${i + 1}`);
+      const k = Math.max(1, ...this.s.rounds.map((rd) => rd.filter((g) => g.length >= 2).length));
+      const names = Array.from({ length: k }, (_, i) => `Room ${i + 1}`);
       this.log('info', `Creating ${k} rooms.`);
       this.rooms = (await this.adapter.createRooms(names)).map((x) => ({ uuid: x.uuid, name: x.name }));
     }
     const moves: { uuid: string; room: string | null }[] = [];
-    pairs.forEach((p, i) => { const room = this.rooms[i]?.uuid ?? null; moves.push({ uuid: p.a, room }, { uuid: p.b, room }); });
+    groups.forEach((g, i) => { const room = this.rooms[i]?.uuid ?? null; for (const uuid of g.uuids) moves.push({ uuid, room }); });
     const inPair = new Set(moves.map((m) => m.uuid));
-    if (r > 0) for (const u of Object.values(this.cur)) if (u && !inPair.has(u)) moves.push({ uuid: u, room: null }); // breathers wait in the main room
+    if (r > 0) for (const u of Object.values(this.cur)) if (u && !inPair.has(u)) moves.push({ uuid: u, room: null }); // people staying with the host wait in the main room
     await this.assignAll(moves);
     if (this.stopped) return;
     if (r === 0) {

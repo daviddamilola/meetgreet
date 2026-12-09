@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chips, Logo, RoundDots } from '../ui';
 import { fullRounds } from '../../../shared/types';
+import { buildGroupSchedule, coverage } from '../../../shared/grouping';
 import { fmtMinutes, formatMs } from '../lib/time';
 import { createAdapter, type ZoomAdapter, type ZoomParticipant } from './adapter';
 import { Orchestrator, type OrchestratorState, type Settings, type Strategy } from './orchestrator';
@@ -75,15 +76,25 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
   const [minutes, setMinutes] = useState(initial?.minutes ?? 3);
   const [seat, setSeat] = useState(initial?.seatChangeSeconds ?? 15);
   const [strategy, setStrategy] = useState<Strategy>(initial?.strategy ?? 'return');
+  const [roomSize, setRoomSize] = useState(initial?.roomSize ?? 2);
+  const [budget, setBudget] = useState(15);
   const selected = participants.filter((p) => checked[p.participantUUID]);
   const n = selected.length;
-  const rounds = fullRounds(n);
+  const perRound = minutes + seat / 60;
+  const byTime = Math.max(1, Math.floor(budget / perRound));
+  const rounds = roomSize === 2 ? Math.max(1, Math.min(byTime, fullRounds(n))) : byTime;
+  const rooms = Math.ceil(n / roomSize);
+  const ids = selected.map((p) => p.participantUUID).join(',');
+  const cov = useMemo(() => {
+    if (n < 2) return null;
+    return coverage(ids.split(','), buildGroupSchedule(ids.split(','), roomSize, rounds, 1));
+  }, [ids, roomSize, rounds, n]);
   const total = rounds * (minutes + seat / 60);
   return (
     <>
       <span className="eyebrow">Zoom mode</span>
       <h1 style={{ marginTop: 10 }}>Speed Meet for Zoom</h1>
-      <p className="lede">Pick who takes part, and Zoom breakout rooms become the chat rooms. Everyone meets everyone one-to-one, and you stay in the main room.</p>
+      <p className="lede">Pick who takes part, and Zoom breakout rooms become the chat rooms. People meet in small rooms, and you stay in the main room.</p>
       <div className="split" style={{ marginTop: 32 }}>
         <div className="grow stack" style={{ gap: 24 }}>
           <section className="card" aria-labelledby="who">
@@ -103,6 +114,14 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
               {participants.length === 0 && <span className="muted">Nobody else is in the meeting yet.</span>}
             </div>
           </section>
+          <section className="card" aria-labelledby="rooms">
+            <h2 id="rooms">Rooms</h2>
+            <div className="field"><span className="label">People per room</span><Chips options={[2, 3, 4, 5, 6].map((v) => ({ value: v, label: String(v) }))} value={roomSize} onChange={setRoomSize} /></div>
+            <div className="field"><span className="label">Total time (minutes)</span>
+              <Chips options={[10, 15, 20, 30, 45].map((v) => ({ value: v, label: String(v) }))} value={budget} onChange={setBudget} />
+              <input id="budget" aria-label="Total minutes" type="number" min={1} max={240} value={budget} onChange={(e) => setBudget(Math.max(1, Math.min(240, Math.floor(Number(e.target.value) || 1))))} style={{ maxWidth: 100 }} />
+              <span className="hint">Fits <strong data-testid="rounds-fixed">{rounds}</strong> round{rounds === 1 ? '' : 's'} of {minutes} min plus {seat} s to change seats{roomSize === 2 ? ' (at most one full round-robin)' : ''}.</span></div>
+          </section>
           <section className="card">
             <h2>Time</h2>
             <div className="field"><span className="label">Minutes per chat</span><Chips options={[2, 3, 4, 5].map((v) => ({ value: v, label: String(v) }))} value={minutes} onChange={setMinutes} /></div>
@@ -121,13 +140,19 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
         <aside className="side card dark" style={{ position: 'sticky', top: 16 }}>
           <span className="eyebrow amber">Your schedule</span>
           <div><span className="big-number">{fmtMinutes(total)}</span><span className="muted">start to finish, with {seat} seconds to change seats</span></div>
-          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{Math.floor(n / 2)} chats running at once</span></div>
-          <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : n % 2 === 1 ? `${n} is an odd number, so one person takes a breather each round.` : `${n} is an even number, so nobody sits out.`}</p>
-          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy }, selected)}>Start rotation</Button>
+          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{rooms} room{rooms === 1 ? '' : 's'} of up to {roomSize} running at once</span></div>
+          {cov && <p style={{ margin: 0 }} data-testid="coverage">{coverageText(n, cov)}</p>}
+          <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : roomSize > 2 ? (n % roomSize === 0 ? 'Rooms are all the same size.' : 'Rooms are as even as possible.') : n % 2 === 1 ? `${n} is an odd number, so one person takes a breather each round.` : `${n} is an even number, so nobody sits out.`}</p>
+          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy, roomSize, rounds }, selected)}>Start rotation</Button>
         </aside>
       </div>
     </>
   );
+}
+
+function coverageText(n: number, cov: { fraction: number; repeats: number }) {
+  const pct = Math.round(cov.fraction * 100);
+  return `Each person meets about ${Math.round(cov.fraction * (n - 1))} of the ${n - 1} others (${pct}%)${cov.repeats > 0 ? `, ${cov.repeats} repeat meeting${cov.repeats === 1 ? '' : 's'}` : ''}.`;
 }
 
 /* ------------------------------------------------------------------ live */
@@ -145,7 +170,8 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
   const name = (id: string) => state.people[id]?.screenName ?? id;
   const round = state.rounds[state.roundIndex] ?? [];
   const absent = new Set(state.absent);
-  let chat = 0;
+  const label = (id: string) => `${name(id)}${absent.has(id) ? ' (left)' : ''}`;
+  const mainNow = state.mainRoom[state.roundIndex] ?? [];
   const canControl = phase === 'running' || phase === 'paused';
   return (
     <>
@@ -165,12 +191,8 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
             <h2 id="pairs">This round</h2>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <tbody>
-                {round.map((p) => {
-                  const gone = (id: string | null) => id !== null && absent.has(id);
-                  if (p.b === null) return <tr key={p.room}><td style={cell}><strong>Breather</strong></td><td style={cell}>{name(p.a)}{gone(p.a) ? ' (left)' : ''}</td></tr>;
-                  chat++;
-                  return <tr key={p.room}><td style={cell}><strong>Chat {chat}</strong></td><td style={cell}>{name(p.a)}{gone(p.a) ? ' (left)' : ''} ↔ {name(p.b)}{gone(p.b) ? ' (left)' : ''}</td></tr>;
-                })}
+                {(() => { let k = 0; return round.filter((g) => g.length >= 2).map((g) => { k++; return <tr key={k}><td style={cell}><strong>Room {k}</strong></td><td style={cell}>{g.map(label).join(', ')}</td></tr>; }); })()}
+                <tr><td style={cell}><strong>Main room</strong></td><td style={cell}>{mainNow.length ? mainNow.map(label).join(', ') : 'nobody'}</td></tr>
               </tbody>
             </table>
           </section>
@@ -212,6 +234,7 @@ function LogList({ state }: { state: OrchestratorState }) {
 /* ------------------------------------------------------------------ finished */
 function FinishedView({ state, onAgain }: { state: OrchestratorState; onAgain: () => void }) {
   const people = Object.keys(state.people).length;
+  const cov = useMemo(() => (people > 1 ? coverage(Object.keys(state.people), state.rounds) : null), [state.people, state.rounds, people]);
   const problems = useMemo(() => state.log.filter((l) => l.level === 'error').length, [state.log]);
   return (
     <>
@@ -220,9 +243,10 @@ function FinishedView({ state, onAgain }: { state: OrchestratorState; onAgain: (
       <p className="lede">{people} people, {state.totalRounds} rounds{problems ? `, ${problems} problem${problems === 1 ? '' : 's'} along the way` : ''}. Everyone should be back in the main room.</p>
       <div className="stack" style={{ marginTop: 28, gap: 24 }}>
         <section className="card"><h2>Rounds played</h2>
-          {state.rounds.slice(0, state.phase === 'finished' ? state.totalRounds : 0).map((r, i) => (
+          {cov && <p className="muted" style={{ margin: 0 }}>{state.rounds.length} round{state.rounds.length === 1 ? '' : 's'} played. {coverageText(people, cov)}</p>}
+          {state.rounds.map((r, i) => (
             <div key={i} className="divider"><strong>Round {i + 1}</strong>
-              <div className="muted small">{r.map((p) => p.b ? `${state.people[p.a]?.screenName} ↔ ${state.people[p.b]?.screenName}` : `${state.people[p.a]?.screenName} (breather)`).join(' · ')}</div></div>
+              <div className="muted small">{[...r.filter((g) => g.length >= 2).map((g, k) => `Room ${k + 1}: ${g.map((id) => state.people[id]?.screenName).join(', ')}`), ...(state.mainRoom[i]?.length ? [`Main room: ${state.mainRoom[i].map((id) => state.people[id]?.screenName).join(', ')}`] : [])].join(' · ')}</div></div>
           ))}
         </section>
         <section className="card"><h2>Activity</h2><LogList state={state} /></section>
