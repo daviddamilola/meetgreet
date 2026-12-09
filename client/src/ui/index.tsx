@@ -57,7 +57,7 @@ export function Avatar({ name, size = 44, tone = 'light', outlined, dashed }: { 
 /* ---------- App header ---------- */
 export function Logo() {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, color: 'var(--ink)' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, color: 'inherit' }}>
       <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32" style={{ display: 'block', flex: 'none' }}>
         <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="3" /><circle cx="16" cy="16" r="6.5" fill="currentColor" />
       </svg>
@@ -67,7 +67,7 @@ export function Logo() {
 }
 export function AppHeader({ right }: { right?: ReactNode }) {
   return (
-    <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px var(--pad)', borderBottom: '1px solid var(--line)', background: 'var(--bg)' }}>
+    <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '20px var(--pad)', borderBottom: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)' }}>
       <a href="/" style={{ textDecoration: 'none' }} onClick={(e) => { e.preventDefault(); history.pushState(null, '', '/'); dispatchEvent(new PopStateEvent('popstate')); }}><Logo /></a>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, fontSize: 15, color: 'var(--ink-3)' }}>{right}</div>
     </header>

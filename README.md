@@ -8,13 +8,17 @@ video, until everyone has met everyone. Built for a 25-person online hackathon.
 
 ## How it works
 
-1. Host opens the site, creates an event (title, minutes per round) and shares the join code / link.
-2. Participants join with their name and get a camera/mic preview in the lobby.
-3. Host clicks **Start**. The server builds a round-robin schedule for everyone present:
-   N participants → N-1 rounds (N rounds if N is odd, with one person sitting out each round).
-4. Every round each pair gets a private WebRTC room; the timer counts down; the server
-   auto-advances to the next round. Host can pause, resume, skip, change minutes, or kick.
-5. After the last round: "That's a wrap".
+1. Host sets up the rotation: session name, people expected, minutes per chat, "everyone meets
+   everyone" or a time box, whether the host takes a seat, and conversation prompts. Shares the link.
+2. Participants join with a name, a role (idea-holder / builder / designer) and a one-liner, check
+   their camera in the lobby and see the rings fill up.
+3. Host starts the rotation. The server builds a round-robin schedule for everyone present:
+   N people → N-1 rounds (N rounds if N is odd, with one person taking a breather each round).
+4. Each round: a 15-second "ring is turning" screen showing who is next, then a private
+   peer-to-peer video chat with a timer, an opener prompt, a private note box and a
+   "Would team up" star. The host console shows the rings, chat health, and controls
+   (pause, add 30 seconds, rotate now, message all rooms, remove someone).
+5. Wrap-up: everyone you met, your notes (downloadable), and mutual "would team up" matches.
 
 25 participants × 4 minutes = 25 rounds ≈ 100 minutes.
 
