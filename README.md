@@ -34,7 +34,7 @@ npm run build && npm start        # http://localhost:3000
 npm i && npm run dev              # client on :5173 proxies to server on :3000
 ```
 
-Tests: `npm test` (pairing algorithm + event service).
+Tests: `npm test` (pairing algorithm + event service). Browser test: see `e2e/`.
 
 ## Layout
 

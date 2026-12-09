@@ -18,7 +18,7 @@ function fetchIce(): Promise<RTCIceServer[]> {
   return icePromise;
 }
 
-export function useCall(room: string | null, peerId: string | null, myId: string, localStream: MediaStream | null) {
+export function useCall(room: string | null, peerId: string | null, myId: string, localStream: MediaStream | null, mediaReady = true) {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [status, setStatus] = useState<CallStatus>('idle');
   // signals received for the current room before the pc exists
@@ -50,6 +50,8 @@ export function useCall(room: string | null, peerId: string | null, myId: string
       setRemoteStream(null);
       return;
     }
+    // wait for getUserMedia to settle so the pc is not torn down and rebuilt when the stream arrives
+    if (!mediaReady) { setStatus('connecting'); setRemoteStream(null); return; }
     let closed = false;
     const socket = getSocket();
     const offerer = isOfferer(myId, peerId);
@@ -138,7 +140,7 @@ export function useCall(room: string | null, peerId: string | null, myId: string
         pc.close();
       }
     };
-  }, [room, peerId, myId, localStream]);
+  }, [room, peerId, myId, localStream, mediaReady]);
 
   return { remoteStream, status };
 }

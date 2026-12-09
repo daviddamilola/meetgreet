@@ -43,6 +43,7 @@ export function useEventState(code: string, name: string | null) {
     socket.on('event:state', apply);
     socket.on('event:tick', onTick);
     socket.on('event:error', onError);
+    setConnected(socket.connected);
     if (socket.connected) join();
     return () => {
       socket.off('connect', onConnect);

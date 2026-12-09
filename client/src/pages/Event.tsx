@@ -86,7 +86,7 @@ export default function Event({ code }: { code: string }) {
           {state.phase === 'paused' && <div className="banner">Paused by host</div>}
         </div>
         <VideoCall key={pair.room} room={pair.room} peerId={peerId} peerName={byId.get(peerId)?.name ?? 'partner'} myId={myId}
-          localStream={media.stream} micOn={media.micOn} camOn={media.camOn} toggleMic={media.toggleMic} toggleCam={media.toggleCam} />
+          localStream={media.stream} mediaReady={!!media.stream || !!media.error} micOn={media.micOn} camOn={media.camOn} toggleMic={media.toggleMic} toggleCam={media.toggleCam} />
       </>
     );
   }

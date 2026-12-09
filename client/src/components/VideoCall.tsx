@@ -7,6 +7,7 @@ interface Props {
   peerName: string;
   myId: string;
   localStream: MediaStream | null;
+  mediaReady: boolean;
   micOn: boolean;
   camOn: boolean;
   toggleMic: () => void;
@@ -22,7 +23,7 @@ function useSrc(stream: MediaStream | null) {
 }
 
 export default function VideoCall(p: Props) {
-  const { remoteStream, status } = useCall(p.room, p.peerId, p.myId, p.localStream);
+  const { remoteStream, status } = useCall(p.room, p.peerId, p.myId, p.localStream, p.mediaReady);
   const remoteRef = useSrc(remoteStream);
   const localRef = useSrc(p.localStream);
   return (
