@@ -141,7 +141,9 @@ export class FakeZoomAdapter implements ZoomAdapter {
   private seq = 0;
 
   constructor(public readonly speed = 1) {
-    const names = ['Alice Johnson', 'Ben Okafor', 'Chloe Martin', 'Dev Patel', 'Elena Rossi', 'Farid Haddad', 'Grace Kim', 'Hiro Tanaka', 'Ines Lopez', 'Jonas Berg'];
+    const teamNames = ['Paul Nti', 'Daniel Mustapha', 'Onyedikachi Ugwu', 'Chigozirim Njoku', 'Onyekachi Irechukwu', 'Prince Okunade', 'Daniel Adesanya', 'Oluwatosin Adeyemi', 'Iyanuoluwa Oladimeji', 'John Ohiomokhare', 'Benjamin Areola', 'Michael Pirisola', 'Domenic Annobil', 'Eniola Olaleye', 'Tunde Shaba', 'Dannah Chrisidisi', 'Bolu Olamousi', 'Adagbon Obosameye', 'Oreoluwa Igbekele', 'David Adesanya', 'Godswill Chrisidisi', 'Adefolake Olanrewaju', 'Emmanuel Olujobi', 'Alice Asongafeh'];
+    const useTeams = typeof location !== 'undefined' && new URLSearchParams(location.search).get('teams') === '1';
+    const names = useTeams ? teamNames : ['Alice Johnson', 'Ben Okafor', 'Chloe Martin', 'Dev Patel', 'Elena Rossi', 'Farid Haddad', 'Grace Kim', 'Hiro Tanaka', 'Ines Lopez', 'Jonas Berg'];
     this.participants = [
       { participantUUID: 'fake-host', screenName: 'You (Host)', role: 'host' },
       { participantUUID: 'fake-cohost', screenName: 'Dana Cohost', role: 'coHost' },

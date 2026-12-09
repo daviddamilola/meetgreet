@@ -49,6 +49,16 @@ PUBLIC_URL=https://<your-domain>
    Zoom shows participants the countdown. When the time is up everyone returns to the main room
    for the seat change and the next round opens automatically. Pause, Rotate now, and End are in the app.
 
+## Teams and time budget
+
+- Paste your team list into **Teams (optional)** (a team name line, then one `* name` per line). Names are
+  matched to Zoom display names, so ask people to join with their real names. With "Only meet people from
+  other teams" on, nobody shares a room with a teammate and rooms hold one person per team.
+- Set **Total time**; the app shows how many rounds fit and how many people each person meets.
+  "Use the longest chats that fit" stretches the chat length to fill the budget.
+- Example: 24 people in 5 teams, 20 minutes, 10 s seat changes -> 5 rounds of 3:45, everyone meets
+  all 19 people outside their team exactly once.
+
 ## Notes and limits
 
 - The host stays in the main room. The person taking the breather (odd counts) stays with the host.

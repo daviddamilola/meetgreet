@@ -2,7 +2,7 @@ import { buildGroupSchedule, type Group } from '../../../shared/grouping';
 import type { ZoomAdapter, ZoomParticipant } from './adapter';
 
 export type Strategy = 'return' | 'direct';
-export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy; roomSize: number; rounds: number }
+export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy; roomSize: number; rounds: number; teamOf?: (id: string) => string | undefined }
 export type Phase = 'idle' | 'opening' | 'running' | 'paused' | 'closing' | 'waitingReturn' | 'finished' | 'error';
 export interface LogLine { at: number; level: 'info' | 'warn' | 'error'; text: string }
 export interface OrchestratorState {
@@ -51,7 +51,7 @@ export class Orchestrator {
     const people: Record<string, ZoomParticipant> = {};
     for (const p of participants) { people[p.participantUUID] = { ...p }; this.cur[p.participantUUID] = p.participantUUID; }
     const size = Math.max(2, Math.min(6, Math.floor(settings.roomSize || 2)));
-    const rounds = buildGroupSchedule(participants.map((p) => p.participantUUID), size, Math.max(1, Math.floor(settings.rounds || 1)), 1);
+    const rounds = buildGroupSchedule(participants.map((p) => p.participantUUID), size, Math.max(1, Math.floor(settings.rounds || 1)), 1, settings.teamOf);
     const mainRoom = rounds.map((r) => r.filter((g) => g.length < 2).flat());
     this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, mainRoom, endsAt: null, log: [], people, absent: [] };
   }
@@ -62,6 +62,7 @@ export class Orchestrator {
   start() {
     if (this.s.phase !== 'idle') return;
     this.log('info', `Starting: ${this.s.totalRounds} rounds, ${this.settings.minutes} min each, strategy "${this.settings.strategy}".`);
+    if (this.settings.strategy === 'return' && !Number.isInteger(this.settings.minutes)) this.log('info', `${this.settings.minutes} min is not a whole number: Zoom's own timer is set to ${Math.ceil(this.settings.minutes)} min, and this app closes the rooms early at ${this.settings.minutes} min.`);
     void this.runLoop().catch((e) => this.fail(e));
   }
   pause() {
@@ -229,7 +230,7 @@ export class Orchestrator {
     await this.assignAll(groups.flatMap((g, i) => { const room = this.roomFor(i, names).uuid; return g.uuids.map((uuid) => ({ uuid, room })); }));
     if (this.stopped) return;
     await this.adapter.configure({
-      automaticallyMoveParticipantsIntoRooms: true, closeAfter: this.settings.minutes, countDown: this.settings.seatChangeSeconds,
+      automaticallyMoveParticipantsIntoRooms: true, closeAfter: Math.ceil(this.settings.minutes), countDown: this.settings.seatChangeSeconds,
       automaticallyMoveParticipantsIntoMainRoom: true, allowParticipantsReturnToMainSession: false,
     });
     if (this.stopped) return;

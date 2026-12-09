@@ -143,3 +143,24 @@ describe('Orchestrator (direct strategy)', () => {
     await until(() => !t.fake.isOpen);
   });
 });
+
+describe('Orchestrator teams', () => {
+  it('24 people in 5 teams, rooms of 5, 5 rounds: no room has two teammates', async () => {
+    const sizes = [5, 5, 4, 5, 5];
+    const all = Array.from({ length: 24 }, (_, i) => ({ participantUUID: `t${i}`, screenName: `Person ${i}`, role: 'attendee' }));
+    const teamMap = new Map<string, string>();
+    let k = 0; sizes.forEach((sz, t) => { for (let i = 0; i < sz; i++) teamMap.set(all[k++].participantUUID, `T${t}`); });
+    fake = new FakeZoomAdapter(1000);
+    fake.participants = all; for (const p of all) fake.location.set(p.participantUUID, null);
+    let state!: OrchestratorState;
+    orch = new Orchestrator(fake, settings({ roomSize: 5, rounds: 5, teamOf: (id) => teamMap.get(id) }), all, (st) => { state = st; }, { speed: 1000 });
+    orch.start();
+    await until(() => state?.phase === 'finished');
+    expect(fake.history).toHaveLength(5);
+    const byName = new Map(all.map((p) => [p.screenName, teamMap.get(p.participantUUID)]));
+    for (const h of fake.history) for (const r of h.rooms) {
+      const ts = r.map((n) => byName.get(n));
+      expect(new Set(ts).size).toBe(ts.length);
+    }
+  });
+});

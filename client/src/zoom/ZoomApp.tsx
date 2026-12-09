@@ -4,6 +4,7 @@ import { fullRounds } from '../../../shared/types';
 import { buildGroupSchedule, coverage } from '../../../shared/grouping';
 import { fmtMinutes, formatMs } from '../lib/time';
 import { createAdapter, type ZoomAdapter, type ZoomParticipant } from './adapter';
+import { parseTeams, matchNames, teamOfFactory } from './teams';
 import { Orchestrator, type OrchestratorState, type Settings, type Strategy } from './orchestrator';
 
 const adapter: ZoomAdapter = createAdapter();
@@ -64,7 +65,7 @@ export default function ZoomApp() {
         )}
         {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} onStart={start} initial={lastSettings} />}
         {boot.status === 'ready' && orch && orch.state.phase !== 'finished' && <LiveView o={orch.o} state={orch.state} settings={lastSettings!} />}
-        {boot.status === 'ready' && orch && orch.state.phase === 'finished' && <FinishedView state={orch.state} onAgain={() => void reset()} />}
+        {boot.status === 'ready' && orch && orch.state.phase === 'finished' && <FinishedView state={orch.state} teamOf={lastSettings?.teamOf} onAgain={() => void reset()} />}
       </main>
     </>
   );
@@ -73,22 +74,52 @@ export default function ZoomApp() {
 /* ------------------------------------------------------------------ setup */
 function SetupView({ participants, onStart, initial }: { participants: ZoomParticipant[]; onStart: (s: Settings, selected: ZoomParticipant[]) => void; initial: Settings | null }) {
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(participants.map((p) => [p.participantUUID, p.role !== 'host' && p.role !== 'coHost'])));
-  const [minutes, setMinutes] = useState(initial?.minutes ?? 3);
-  const [seat, setSeat] = useState(initial?.seatChangeSeconds ?? 15);
+  const [minutes, setMinutes] = useState(initial?.minutes ?? 3.5);
+  const [minText, setMinText] = useState(String(minutes));
+  const setMin = (v: number) => { setMinutes(v); setMinText(String(v)); };
+  const [seat, setSeat] = useState(initial?.seatChangeSeconds ?? 10);
   const [strategy, setStrategy] = useState<Strategy>(initial?.strategy ?? 'return');
-  const [roomSize, setRoomSize] = useState(initial?.roomSize ?? 2);
-  const [budget, setBudget] = useState(15);
+  const [picked, setPicked] = useState<number | null>(initial?.roomSize ?? null);
+  const [budget, setBudget] = useState(20);
+  const [teamText, setTeamText] = useState(() => { try { return localStorage.getItem('sm:zoom:teams') ?? ''; } catch { return ''; } });
+  const [onlyOthers, setOnlyOthers] = useState(true);
+  const teams = useMemo(() => parseTeams(teamText), [teamText]);
+  const hasTeams = teams.length > 0;
+  const prevHas = useRef(hasTeams);
+  useEffect(() => { if (hasTeams && !prevHas.current) setOnlyOthers(true); prevHas.current = hasTeams; }, [hasTeams]);
+  useEffect(() => { try { localStorage.setItem('sm:zoom:teams', teamText); } catch { /* ignore */ } }, [teamText]);
+  const matches = useMemo(() => matchNames(teams.flatMap((t) => t.members), participants), [teams, participants]);
+  const rawTeamOf = useMemo(() => teamOfFactory(teams, matches), [teams, matches]);
+  const teamOf = hasTeams && onlyOthers ? rawTeamOf : undefined;
+  const allMembers = teams.flatMap((t) => t.members);
+  const unmatched = allMembers.filter((m) => !matches.get(m));
+  const matched = allMembers.length - unmatched.length;
+  const maxSize = teamOf ? Math.max(2, Math.min(6, teams.length)) : 6;
+  const roomSize = Math.min(maxSize, picked ?? (teamOf ? maxSize : 2));
   const selected = participants.filter((p) => checked[p.participantUUID]);
   const n = selected.length;
   const perRound = minutes + seat / 60;
   const byTime = Math.max(1, Math.floor(budget / perRound));
-  const rounds = roomSize === 2 ? Math.max(1, Math.min(byTime, fullRounds(n))) : byTime;
+  // With teams, stop once everyone could have met everyone eligible (more rounds would only repeat).
+  const needed = useMemo(() => {
+    if (!teamOf || n < 2) return Infinity;
+    const cnt = new Map<string, number>(); let solo = 0;
+    for (const p of selected) { const t = teamOf(p.participantUUID); if (t === undefined) solo++; else cnt.set(t, (cnt.get(t) ?? 0) + 1); }
+    const minTeam = Math.min(...(cnt.size ? [...cnt.values()] : [1]));
+    return Math.max(1, Math.ceil((n - (solo ? 1 : minTeam)) / (roomSize - 1)));
+  }, [teamOf, n, roomSize, selected]);
+  const rounds = roomSize === 2 && !teamOf ? Math.max(1, Math.min(byTime, fullRounds(n))) : Math.max(1, Math.min(byTime, needed));
   const rooms = Math.ceil(n / roomSize);
+  const longest = () => {
+    const r = Number.isFinite(needed) ? needed : rounds;
+    const m = Math.floor(((budget / r) - seat / 60) * 4) / 4;
+    setMin(Math.max(1, Math.min(15, m)));
+  };
   const ids = selected.map((p) => p.participantUUID).join(',');
   const cov = useMemo(() => {
     if (n < 2) return null;
-    return coverage(ids.split(','), buildGroupSchedule(ids.split(','), roomSize, rounds, 1));
-  }, [ids, roomSize, rounds, n]);
+    return coverage(ids.split(','), buildGroupSchedule(ids.split(','), roomSize, rounds, 1, teamOf), teamOf);
+  }, [ids, roomSize, rounds, n, teamOf]);
   const total = rounds * (minutes + seat / 60);
   return (
     <>
@@ -108,15 +139,26 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
               {participants.map((p) => (
                 <label key={p.participantUUID} className="check" style={{ alignItems: 'center' }}>
                   <input type="checkbox" style={{ margin: 0 }} checked={!!checked[p.participantUUID]} onChange={(e) => setChecked({ ...checked, [p.participantUUID]: e.target.checked })} />
-                  <span><strong>{p.screenName}</strong>{(p.role === 'host' || p.role === 'coHost') && <span className="muted small"> · {p.role === 'host' ? 'host' : 'co-host'}</span>}</span>
+                  <span><strong>{p.screenName}</strong>{rawTeamOf(p.participantUUID) && <TeamTag name={rawTeamOf(p.participantUUID)!} />}{(p.role === 'host' || p.role === 'coHost') && <span className="muted small"> · {p.role === 'host' ? 'host' : 'co-host'}</span>}</span>
                 </label>
               ))}
               {participants.length === 0 && <span className="muted">Nobody else is in the meeting yet.</span>}
             </div>
           </section>
+          <section className="card" aria-labelledby="teams">
+            <h2 id="teams">Teams (optional)</h2>
+            <div className="field"><label htmlFor="teamlist">Paste the team list</label>
+              <textarea id="teamlist" rows={6} value={teamText} onChange={(e) => setTeamText(e.target.value)} placeholder={'Team 1\n* Ada Lovelace\n* Alan Turing\n\nTeam 2\n* Grace Hopper\n* Linus Torvalds'} style={{ width: '100%', font: 'inherit', padding: 10, borderRadius: 12, border: '2px solid var(--line-2)' }} />
+              <span className="hint">One team name per line, then one name per line starting with * or -. Or write Team: name, name, name.</span></div>
+            {hasTeams && <p style={{ margin: 0 }} data-testid="team-summary">{teams.length} team{teams.length === 1 ? '' : 's'}, {matched} name{matched === 1 ? '' : 's'} matched to people in the meeting, {unmatched.length} not matched{unmatched.length ? ': ' : '.'}
+              {unmatched.map((m, i) => <span key={m}>{i ? ', ' : ''}<span style={{ color: '#9a6200', fontWeight: 600 }}>{m}</span></span>)}</p>}
+            <label className="check"><input type="checkbox" checked={onlyOthers && hasTeams} disabled={!hasTeams} onChange={(e) => setOnlyOthers(e.target.checked)} />
+              <span><strong>Only meet people from other teams</strong></span></label>
+          </section>
           <section className="card" aria-labelledby="rooms">
             <h2 id="rooms">Rooms</h2>
-            <div className="field"><span className="label">People per room</span><Chips options={[2, 3, 4, 5, 6].map((v) => ({ value: v, label: String(v) }))} value={roomSize} onChange={setRoomSize} /></div>
+            <div className="field"><span className="label">People per room</span><Chips options={[2, 3, 4, 5, 6].filter((v) => v <= maxSize).map((v) => ({ value: v, label: String(v) }))} value={roomSize} onChange={setPicked} />
+              {teamOf && <span className="hint">Rooms hold one person per team at {teams.length} per room.</span>}</div>
             <div className="field"><span className="label">Total time (minutes)</span>
               <Chips options={[10, 15, 20, 30, 45].map((v) => ({ value: v, label: String(v) }))} value={budget} onChange={setBudget} />
               <input id="budget" aria-label="Total minutes" type="number" min={1} max={240} value={budget} onChange={(e) => setBudget(Math.max(1, Math.min(240, Math.floor(Number(e.target.value) || 1))))} style={{ maxWidth: 100 }} />
@@ -124,7 +166,10 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
           </section>
           <section className="card">
             <h2>Time</h2>
-            <div className="field"><span className="label">Minutes per chat</span><Chips options={[2, 3, 4, 5].map((v) => ({ value: v, label: String(v) }))} value={minutes} onChange={setMinutes} /></div>
+            <div className="field"><span className="label">Minutes per chat</span><Chips options={[2, 2.5, 3, 3.5, 4, 5].map((v) => ({ value: v, label: String(v) }))} value={minutes} onChange={setMin} />
+              <input id="minutes" aria-label="Minutes per chat" type="number" min={1} max={15} step={0.25} value={minText} style={{ maxWidth: 100 }}
+                onChange={(e) => { setMinText(e.target.value); const v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v) && v >= 1 && v <= 15) setMinutes(v); }} />
+              <div><Button variant="ghost" onClick={longest}>Use the longest chats that fit</Button></div></div>
             <div className="field"><label htmlFor="seat">Seconds to change seats</label>
               <input id="seat" type="number" min={0} max={120} value={seat} onChange={(e) => setSeat(Math.max(0, Math.min(120, Math.floor(Number(e.target.value) || 0))))} style={{ maxWidth: 160 }} />
               <span className="hint">Zoom shows this countdown before moving people.</span></div>
@@ -140,19 +185,27 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
         <aside className="side card dark" style={{ position: 'sticky', top: 16 }}>
           <span className="eyebrow amber">Your schedule</span>
           <div><span className="big-number">{fmtMinutes(total)}</span><span className="muted">start to finish, with {seat} seconds to change seats</span></div>
-          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{rooms} room{rooms === 1 ? '' : 's'} of up to {roomSize} running at once</span></div>
-          {cov && <p style={{ margin: 0 }} data-testid="coverage">{coverageText(n, cov)}</p>}
+          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{rooms} room{rooms === 1 ? '' : 's'} of up to {roomSize} running at once</span>
+            <span className="muted small" data-testid="round-length" style={{ display: 'block' }}>{rounds} round{rounds === 1 ? '' : 's'} of {formatMs(minutes * 60000)}</span>
+            <span className="muted small" data-testid="total-exact" style={{ display: 'block' }}>Exactly {(Math.round(total * 10) / 10).toString()} min in total</span></div>
+          {cov && <p style={{ margin: 0 }} data-testid="coverage">{coverageText(n, cov, !!teamOf)}</p>}
           <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : roomSize > 2 ? (n % roomSize === 0 ? 'Rooms are all the same size.' : 'Rooms are as even as possible.') : n % 2 === 1 ? `${n} is an odd number, so one person takes a breather each round.` : `${n} is an even number, so nobody sits out.`}</p>
-          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy, roomSize, rounds }, selected)}>Start rotation</Button>
+          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy, roomSize, rounds, teamOf }, selected)}>Start rotation</Button>
         </aside>
       </div>
     </>
   );
 }
 
-function coverageText(n: number, cov: { fraction: number; repeats: number }) {
+function TeamTag({ name }: { name: string }) {
+  return <span className="small" data-testid="team-tag" style={{ marginLeft: 6, padding: '1px 8px', borderRadius: 999, background: 'var(--line)', color: 'var(--ink-2)', fontWeight: 600, whiteSpace: 'nowrap' }}>{name}</span>;
+}
+
+function coverageText(n: number, cov: { fraction: number; repeats: number; total: number; teammateClashes: number }, teams = false) {
   const pct = Math.round(cov.fraction * 100);
-  return `Each person meets about ${Math.round(cov.fraction * (n - 1))} of the ${n - 1} others (${pct}%)${cov.repeats > 0 ? `, ${cov.repeats} repeat meeting${cov.repeats === 1 ? '' : 's'}` : ''}.`;
+  const others = teams ? Math.round((2 * cov.total) / Math.max(1, n)) : n - 1;
+  return <>Each person meets about {Math.round(cov.fraction * others)} of the {others} {teams ? 'people on other teams' : 'others'} ({pct}%){cov.repeats > 0 ? `, ${cov.repeats} repeat meeting${cov.repeats === 1 ? '' : 's'}` : ''}.
+    {cov.teammateClashes > 0 && <> <span style={{ color: 'var(--red)', fontWeight: 600 }}>{cov.teammateClashes} teammate clash{cov.teammateClashes === 1 ? '' : 'es'}</span></>}</>;
 }
 
 /* ------------------------------------------------------------------ live */
@@ -171,6 +224,7 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
   const round = state.rounds[state.roundIndex] ?? [];
   const absent = new Set(state.absent);
   const label = (id: string) => `${name(id)}${absent.has(id) ? ' (left)' : ''}`;
+  const tagged = (g: string[]) => g.map((id, i) => <span key={id} data-testid="member" data-team={settings.teamOf?.(id) ?? ''}>{i ? ', ' : ''}{label(id)}{settings.teamOf?.(id) && <TeamTag name={settings.teamOf(id)!} />}</span>);
   const mainNow = state.mainRoom[state.roundIndex] ?? [];
   const canControl = phase === 'running' || phase === 'paused';
   return (
@@ -191,8 +245,8 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
             <h2 id="pairs">This round</h2>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <tbody>
-                {(() => { let k = 0; return round.filter((g) => g.length >= 2).map((g) => { k++; return <tr key={k}><td style={cell}><strong>Room {k}</strong></td><td style={cell}>{g.map(label).join(', ')}</td></tr>; }); })()}
-                <tr><td style={cell}><strong>Main room</strong></td><td style={cell}>{mainNow.length ? mainNow.map(label).join(', ') : 'nobody'}</td></tr>
+                {(() => { let k = 0; return round.filter((g) => g.length >= 2).map((g) => { k++; return <tr key={k}><td style={cell}><strong>Room {k}</strong></td><td style={cell} data-testid="room-row">{tagged(g)}</td></tr>; }); })()}
+                <tr><td style={cell}><strong>Main room</strong></td><td style={cell}>{mainNow.length ? tagged(mainNow) : 'nobody'}</td></tr>
               </tbody>
             </table>
           </section>
@@ -232,9 +286,9 @@ function LogList({ state }: { state: OrchestratorState }) {
 }
 
 /* ------------------------------------------------------------------ finished */
-function FinishedView({ state, onAgain }: { state: OrchestratorState; onAgain: () => void }) {
+function FinishedView({ state, onAgain, teamOf }: { state: OrchestratorState; onAgain: () => void; teamOf?: (id: string) => string | undefined }) {
   const people = Object.keys(state.people).length;
-  const cov = useMemo(() => (people > 1 ? coverage(Object.keys(state.people), state.rounds) : null), [state.people, state.rounds, people]);
+  const cov = useMemo(() => (people > 1 ? coverage(Object.keys(state.people), state.rounds, teamOf) : null), [state.people, state.rounds, people, teamOf]);
   const problems = useMemo(() => state.log.filter((l) => l.level === 'error').length, [state.log]);
   return (
     <>
@@ -243,7 +297,7 @@ function FinishedView({ state, onAgain }: { state: OrchestratorState; onAgain: (
       <p className="lede">{people} people, {state.totalRounds} rounds{problems ? `, ${problems} problem${problems === 1 ? '' : 's'} along the way` : ''}. Everyone should be back in the main room.</p>
       <div className="stack" style={{ marginTop: 28, gap: 24 }}>
         <section className="card"><h2>Rounds played</h2>
-          {cov && <p className="muted" style={{ margin: 0 }}>{state.rounds.length} round{state.rounds.length === 1 ? '' : 's'} played. {coverageText(people, cov)}</p>}
+          {cov && <p className="muted" style={{ margin: 0 }}>{state.rounds.length} round{state.rounds.length === 1 ? '' : 's'} played. {coverageText(people, cov, !!teamOf)}</p>}
           {state.rounds.map((r, i) => (
             <div key={i} className="divider"><strong>Round {i + 1}</strong>
               <div className="muted small">{[...r.filter((g) => g.length >= 2).map((g, k) => `Room ${k + 1}: ${g.map((id) => state.people[id]?.screenName).join(', ')}`), ...(state.mainRoom[i]?.length ? [`Main room: ${state.mainRoom[i].map((id) => state.people[id]?.screenName).join(', ')}`] : [])].join(' · ')}</div></div>
