@@ -1,0 +1,24 @@
+import { chromium } from 'playwright';
+const base = process.argv[2] ?? 'http://localhost:3999/zoom';
+const dir = '/private/tmp/claude-502/s/011155826554/scratchpad/pw/shots-zoom/';
+const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1100, height: 900 } });
+const errs = []; p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); p.on('pageerror', (e) => errs.push(String(e)));
+await p.goto(`${base}?fake=1&speed=20`);
+await p.getByRole('heading', { name: 'Speed Meet for Zoom' }).waitFor();
+const boxes = p.locator('input[type=checkbox]');
+const n = await boxes.count(); console.log('participants', n);
+// uncheck last 5 of the 10 attendees
+for (let i = n - 1; i >= n - 5; i--) await boxes.nth(i).uncheck();
+await p.getByRole('button', { name: '2', exact: true }).click();
+await p.screenshot({ path: dir + 'setup.png', fullPage: true });
+await p.getByRole('button', { name: 'Start rotation' }).click();
+await p.getByRole('heading', { name: /Round 1 of 5/ }).waitFor();
+await p.getByText('Chats are running').waitFor();
+await p.screenshot({ path: dir + 'live.png', fullPage: true });
+await p.getByRole('heading', { name: /Round 2 of 5/ }).waitFor({ timeout: 30000 });
+console.log('reached round 2');
+await p.screenshot({ path: dir + 'live-round2.png', fullPage: true });
+await p.getByRole('heading', { name: "That's a wrap" }).waitFor({ timeout: 90000 });
+await p.screenshot({ path: dir + 'finished.png', fullPage: true });
+console.log('finished; errors:', errs);
+await b.close(); process.exit(errs.length ? 1 : 0);

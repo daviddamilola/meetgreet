@@ -1,0 +1,324 @@
+import { buildSchedule } from '../../../shared/pairing';
+import type { Pair } from '../../../shared/types';
+import type { ZoomAdapter, ZoomParticipant } from './adapter';
+
+export type Strategy = 'return' | 'direct';
+export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy }
+export type Phase = 'idle' | 'opening' | 'running' | 'paused' | 'closing' | 'waitingReturn' | 'finished' | 'error';
+export interface LogLine { at: number; level: 'info' | 'warn' | 'error'; text: string }
+export interface OrchestratorState {
+  phase: Phase;
+  roundIndex: number;
+  totalRounds: number;
+  rounds: Pair[][];
+  endsAt: number | null;
+  pausedRemainingMs?: number;
+  log: LogLine[];
+  people: Record<string, ZoomParticipant>;
+  /** ids (keys of `people`) that are currently missing from the meeting */
+  absent: string[];
+  error?: string;
+}
+export interface OrchestratorOpts {
+  /** Divides every app-side delay (round length, seat change, polls, gaps). Used by the fake adapter / tests. */
+  speed?: number;
+}
+
+type Wake = 'expire' | 'rotate' | 'closed' | 'end' | 'pause' | 'resume';
+interface EffPair { a: string; b: string; ids: [string, string] } // current UUIDs
+
+export class Orchestrator {
+  private s: OrchestratorState;
+  private cur: Record<string, string | null> = {};
+  private stopped = false;
+  private disposed = false;
+  private wake: ((w: Wake) => void) | null = null;
+  private timeouts = new Set<ReturnType<typeof setTimeout>>();
+  private intervals = new Set<ReturnType<typeof setInterval>>();
+  private sleepers = new Set<() => void>();
+  private rooms: { uuid: string; name: string }[] = [];
+  private readonly speed: number;
+  private readonly pollMs: number;
+  private readonly gapMs: number;
+  private readonly returnTimeoutMs: number;
+
+  constructor(private adapter: ZoomAdapter, private settings: Settings, participants: ZoomParticipant[], private onState: (s: OrchestratorState) => void, opts: OrchestratorOpts = {}) {
+    this.speed = opts.speed && opts.speed > 0 ? opts.speed : 1;
+    this.pollMs = 2000 / this.speed;
+    this.gapMs = 150 / this.speed;
+    this.returnTimeoutMs = 60000 / this.speed;
+    const people: Record<string, ZoomParticipant> = {};
+    for (const p of participants) { people[p.participantUUID] = { ...p }; this.cur[p.participantUUID] = p.participantUUID; }
+    const rounds = buildSchedule(participants.map((p) => p.participantUUID), 'zoom');
+    this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, endsAt: null, log: [], people, absent: [] };
+  }
+
+  get state() { return this.s; }
+
+  /* ---------------- public controls ---------------- */
+  start() {
+    if (this.s.phase !== 'idle') return;
+    this.log('info', `Starting: ${this.s.totalRounds} rounds, ${this.settings.minutes} min each, strategy "${this.settings.strategy}".`);
+    void this.runLoop().catch((e) => this.fail(e));
+  }
+  pause() {
+    if (this.s.phase !== 'running') return;
+    const rem = Math.max(0, (this.s.endsAt ?? Date.now()) - Date.now());
+    this.s = { ...this.s, phase: 'paused', pausedRemainingMs: rem, endsAt: null };
+    this.log('info', 'Paused.');
+    if (this.settings.strategy === 'return') {
+      this.adapter.configure({ closeAfter: 0 }).catch((e) => this.log('warn', `Could not stop Zoom's close timer: ${msg(e)}`));
+    }
+    this.wake?.('pause');
+  }
+  resume() {
+    if (this.s.phase !== 'paused') return;
+    const rem = this.s.pausedRemainingMs ?? 0;
+    this.s = { ...this.s, phase: 'running', endsAt: Date.now() + rem, pausedRemainingMs: undefined };
+    this.log('info', 'Resumed.');
+    if (this.settings.strategy === 'return') {
+      // Approximation: Zoom's closeAfter is whole minutes, so we round the remainder UP. The app timer fires first and closes the rooms itself.
+      const mins = Math.max(1, Math.ceil((rem * this.speed) / 60000));
+      this.adapter.configure({ closeAfter: mins }).catch((e) => this.log('warn', `Could not restore Zoom's close timer: ${msg(e)}`));
+    }
+    this.wake?.('resume');
+  }
+  rotateNow() {
+    if (this.s.phase !== 'running' && this.s.phase !== 'paused') return;
+    this.log('info', 'Rotating now.');
+    this.wake?.('rotate');
+  }
+  end() {
+    if (this.s.phase === 'finished' || this.stopped) return;
+    this.stopped = true;
+    this.clearTimers();
+    this.sleepers.forEach((f) => f());
+    this.wake?.('end');
+    this.log('info', 'Ending rotation.');
+    void (async () => {
+      await this.closeIfOpen();
+      this.s = { ...this.s, phase: 'finished', endsAt: null, pausedRemainingMs: undefined };
+      this.emit();
+    })();
+  }
+  dispose() {
+    this.disposed = true; this.stopped = true;
+    this.clearTimers();
+    this.sleepers.forEach((f) => f());
+    this.wake?.('end');
+  }
+
+  /* ---------------- plumbing ---------------- */
+  private emit() { if (!this.disposed) this.onState({ ...this.s, log: [...this.s.log], people: { ...this.s.people }, absent: [...this.s.absent] }); }
+  private log(level: LogLine['level'], text: string) {
+    this.s = { ...this.s, log: [...this.s.log, { at: Date.now(), level, text }].slice(-300) };
+    this.emit();
+  }
+  private setPhase(phase: Phase, endsAt: number | null = null) {
+    if (this.stopped) return;
+    this.s = { ...this.s, phase, endsAt };
+    this.emit();
+  }
+  private fail(e: unknown) {
+    if (this.stopped) return;
+    this.log('error', msg(e));
+    this.s = { ...this.s, phase: 'error', error: msg(e), endsAt: null };
+    this.emit();
+  }
+  private clearTimers() {
+    this.timeouts.forEach(clearTimeout); this.timeouts.clear();
+    this.intervals.forEach(clearInterval); this.intervals.clear();
+  }
+  private sleep(ms: number) {
+    return new Promise<void>((res) => {
+      if (this.stopped) return res();
+      const done = () => { clearTimeout(t); this.sleepers.delete(done); res(); };
+      const t = setTimeout(done, Math.max(0, ms));
+      this.sleepers.add(done);
+    });
+  }
+  private roundMs() { return (this.settings.minutes * 60000) / this.speed; }
+  private seatMs() { return (this.settings.seatChangeSeconds * 1000) / this.speed; }
+
+  /* ---------------- main loop ---------------- */
+  private async runLoop() {
+    const { strategy } = this.settings;
+    const total = this.s.totalRounds;
+    for (let r = 0; r < total && !this.stopped; r++) {
+      this.s = { ...this.s, roundIndex: r }; this.emit();
+      if (strategy === 'return') await this.roundReturn(r); else await this.roundDirect(r);
+    }
+    if (this.stopped) return;
+    if (strategy === 'direct') { this.setPhase('closing'); await this.closeIfOpen(); }
+    this.log('info', 'Rotation finished.');
+    this.setPhase('finished');
+  }
+
+  /** Re-fetch participants and re-match missing UUIDs by screen name. */
+  private async refreshPeople() {
+    let list: ZoomParticipant[];
+    try { list = await this.adapter.getParticipants(); } catch (e) { this.log('warn', `Could not refresh participants: ${msg(e)}`); return; }
+    const byUuid = new Map(list.map((p) => [p.participantUUID, p]));
+    const claimed = new Set<string>();
+    for (const id of Object.keys(this.s.people)) { const c = this.cur[id]; if (c && byUuid.has(c)) claimed.add(c); }
+    const people = { ...this.s.people };
+    const absent: string[] = [];
+    for (const id of Object.keys(people)) {
+      const c = this.cur[id];
+      if (c && byUuid.has(c)) continue;
+      const name = people[id].screenName;
+      const match = list.find((p) => p.screenName === name && !claimed.has(p.participantUUID));
+      if (match) {
+        claimed.add(match.participantUUID);
+        this.cur[id] = match.participantUUID;
+        people[id] = { ...people[id], participantUUID: match.participantUUID };
+        this.log('warn', `${name} rejoined with a new id; re-matched by name.`);
+      } else {
+        if (c) this.log('error', `${name} is no longer in the meeting; they sit out until they return.`);
+        this.cur[id] = null;
+        absent.push(id);
+      }
+    }
+    this.s = { ...this.s, people, absent };
+    this.emit();
+  }
+
+  private effectivePairs(r: number): { pairs: EffPair[]; present: string[] } {
+    const pairs: EffPair[] = [];
+    for (const p of this.s.rounds[r]) {
+      if (p.b === null) continue;
+      const a = this.cur[p.a]; const b = this.cur[p.b];
+      if (a && b) pairs.push({ a, b, ids: [p.a, p.b] });
+      else if (a || b) this.log('warn', `${this.nm(a ? p.b : p.a)} is missing, so ${this.nm(a ? p.a : p.b)} gets a breather this round.`);
+    }
+    const present = Object.keys(this.s.people).map((id) => this.cur[id]).filter((u): u is string => !!u);
+    return { pairs, present };
+  }
+  private nm(id: string) { return this.s.people[id]?.screenName ?? id; }
+
+  private async assignAll(items: { uuid: string; room: string | null }[]) {
+    for (let i = 0; i < items.length && !this.stopped; i++) {
+      const it = items[i];
+      try { await this.adapter.assign(it.uuid, it.room); }
+      catch (e) { this.log('error', `Could not move ${this.nameByUuid(it.uuid)}: ${msg(e)}`); }
+      if (i < items.length - 1) await this.sleep(this.gapMs);
+    }
+  }
+  private nameByUuid(u: string) {
+    return Object.values(this.s.people).find((p) => p.participantUUID === u)?.screenName ?? u;
+  }
+  private roomFor(i: number, names: string[]) {
+    return this.rooms.find((r) => r.name === names[i]) ?? this.rooms[i];
+  }
+
+  /* ---------------- strategy: return to main room ---------------- */
+  private async roundReturn(r: number) {
+    this.setPhase('opening');
+    await this.refreshPeople();
+    if (this.stopped) return;
+    const { pairs, present } = this.effectivePairs(r);
+    if (pairs.length === 0) { this.log('warn', `Round ${r + 1} has nobody to pair; skipping.`); return; }
+    const names = pairs.map((_, i) => `Chat ${i + 1}`);
+    this.log('info', `Round ${r + 1}: creating ${names.length} rooms.`);
+    this.rooms = (await this.adapter.createRooms(names)).map((x) => ({ uuid: x.uuid, name: x.name }));
+    if (this.rooms.length < names.length) throw new Error(`Zoom created ${this.rooms.length} rooms, expected ${names.length}.`);
+    await this.assignAll(pairs.flatMap((p, i) => { const room = this.roomFor(i, names).uuid; return [{ uuid: p.a, room }, { uuid: p.b, room }]; }));
+    if (this.stopped) return;
+    await this.adapter.configure({
+      automaticallyMoveParticipantsIntoRooms: true, closeAfter: this.settings.minutes, countDown: this.settings.seatChangeSeconds,
+      automaticallyMoveParticipantsIntoMainRoom: true, allowParticipantsReturnToMainSession: false,
+    });
+    if (this.stopped) return;
+    await this.adapter.open();
+    if (this.stopped) return;
+    this.log('info', `Round ${r + 1} is running.`);
+    this.setPhase('running', Date.now() + this.roundMs());
+    const why = await this.runTimer(true);
+    if (this.stopped) return;
+    this.log('info', why === 'rotate' ? 'Closing rooms early.' : why === 'closed' ? 'Zoom closed the rooms.' : 'Time is up; closing rooms.');
+    this.setPhase('closing');
+    await this.closeIfOpen();
+    if (this.stopped) return;
+    await this.waitReturn(present);
+  }
+
+  private async closeIfOpen() {
+    try {
+      const { open } = await this.adapter.getRooms();
+      if (open) await this.adapter.close();
+    } catch (e) { this.log('warn', `Closing rooms: ${msg(e)}`); }
+  }
+
+  private async waitReturn(present: string[]) {
+    this.setPhase('waitingReturn');
+    const deadline = Date.now() + this.returnTimeoutMs;
+    for (;;) {
+      if (this.stopped) return;
+      try {
+        const [{ rooms, open }, parts] = await Promise.all([this.adapter.getRooms(), this.adapter.getParticipants()]);
+        const inMeeting = new Set(parts.map((p) => p.participantUUID));
+        const inRooms = new Set(rooms.flatMap((x) => (x.participants ?? []).map((p) => p.participantUUID)));
+        if (!open && present.every((u) => !inMeeting.has(u) || !inRooms.has(u))) return;
+      } catch (e) { this.log('warn', `Polling for return: ${msg(e)}`); }
+      if (Date.now() > deadline) { this.log('warn', 'Not everyone came back within 60 s; continuing anyway.'); return; }
+      await this.sleep(this.pollMs);
+    }
+  }
+
+  /* ---------------- strategy: move directly ---------------- */
+  private async roundDirect(r: number) {
+    const t0 = Date.now();
+    this.setPhase('opening', t0 + this.seatMs());
+    await this.refreshPeople();
+    if (this.stopped) return;
+    const { pairs } = this.effectivePairs(r);
+    if (r === 0) {
+      const k = Math.max(1, Math.floor(Object.keys(this.s.people).length / 2));
+      const names = Array.from({ length: k }, (_, i) => `Chat ${i + 1}`);
+      this.log('info', `Creating ${k} rooms.`);
+      this.rooms = (await this.adapter.createRooms(names)).map((x) => ({ uuid: x.uuid, name: x.name }));
+    }
+    const moves: { uuid: string; room: string | null }[] = [];
+    pairs.forEach((p, i) => { const room = this.rooms[i]?.uuid ?? null; moves.push({ uuid: p.a, room }, { uuid: p.b, room }); });
+    const inPair = new Set(moves.map((m) => m.uuid));
+    if (r > 0) for (const u of Object.values(this.cur)) if (u && !inPair.has(u)) moves.push({ uuid: u, room: null }); // breathers wait in the main room
+    await this.assignAll(moves);
+    if (this.stopped) return;
+    if (r === 0) {
+      await this.adapter.configure({ automaticallyMoveParticipantsIntoRooms: true, closeAfter: 0, countDown: 0, allowParticipantsReturnToMainSession: false });
+      if (this.stopped) return;
+      await this.adapter.open();
+      if (this.stopped) return;
+    }
+    await this.sleep(this.seatMs() - (Date.now() - t0));
+    if (this.stopped) return;
+    this.log('info', `Round ${r + 1} is running.`);
+    this.setPhase('running', Date.now() + this.roundMs());
+    await this.runTimer(false);
+  }
+
+  /* ---------------- timer with pause/resume ---------------- */
+  private async runTimer(watchClosed: boolean): Promise<Wake> {
+    let closedReads = 0;
+    for (;;) {
+      const why = await new Promise<Wake>((res) => {
+        this.wake = res;
+        if (this.s.phase !== 'running' && this.s.phase !== 'paused') return res('end');
+        if (this.s.phase === 'running') {
+          this.timeouts.add(setTimeout(() => res('expire'), Math.max(0, (this.s.endsAt ?? 0) - Date.now())));
+          if (watchClosed) {
+            this.intervals.add(setInterval(() => {
+              this.adapter.getRooms().then(({ open }) => { closedReads = open ? 0 : closedReads + 1; if (closedReads >= 2) res('closed'); }).catch(() => {});
+            }, this.pollMs));
+          }
+        }
+      });
+      this.wake = null;
+      this.clearTimers();
+      if (why === 'pause' || why === 'resume') { closedReads = 0; continue; }
+      return why;
+    }
+  }
+}
+
+function msg(e: unknown) { return e instanceof Error ? e.message : String(e); }

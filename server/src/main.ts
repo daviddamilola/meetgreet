@@ -12,7 +12,7 @@ async function bootstrap() {
   // SPA fallback: registered before init so it runs before Nest's 404 handler; skips API and socket paths.
   app.use((req: any, res: any, next: () => void) => {
     const index = join(publicDir, 'index.html');
-    if (req.method !== 'GET' || req.path.startsWith('/socket.io') || req.path.startsWith('/api') || !existsSync(index)) {
+    if (req.method !== 'GET' || req.path.startsWith('/socket.io') || req.path.startsWith('/api') || req.path === '/zoom' || req.path.startsWith('/zoom/') || !existsSync(index)) {
       return next();
     }
     res.sendFile(index);

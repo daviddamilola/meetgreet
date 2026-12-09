@@ -1,0 +1,59 @@
+# Setting up Speed Meet for Zoom
+
+Zoom mode runs the rotation inside a Zoom meeting using breakout rooms. The host opens the
+Speed Meet app from the Apps panel in the meeting; participants install nothing, Zoom moves them.
+
+Live breakout room control is only possible from a **Zoom App** running in the host's Zoom client
+(Zoom's REST API cannot assign rooms during a meeting), so a one-time Marketplace registration is needed.
+
+## 1. Register the app (about 10 minutes)
+
+1. Sign in at https://marketplace.zoom.us with an account that is owner, admin, or has the
+   "Zoom for developers" role. Open **Develop > Build App > General app**.
+2. **Basic information**: choose *User-managed*. Copy the development **Client ID** and **Client secret**.
+3. **OAuth information**:
+   - OAuth redirect URL: `https://<your-domain>/zoom/oauth/callback`
+   - OAuth allow list: `https://<your-domain>`
+4. **Features > Surface**:
+   - Home URL: `https://<your-domain>/zoom`
+   - Domain allow list: `<your-domain>`, `appssdk.zoom.us`, `fonts.googleapis.com`, `fonts.gstatic.com`
+   - Where to use: **Meetings**. Client support: Desktop.
+5. **Features > Zoom App SDK**: add these APIs and events:
+   `getRunningContext, getUserContext, getMeetingUUID, getMeetingParticipants, getBreakoutRoomList,
+   createBreakoutRooms, configureBreakoutRooms, openBreakoutRooms, closeBreakoutRooms,
+   assignParticipantToBreakoutRoom, onBreakoutRoomChange, onParticipantChange, onMeetingConfigChanged`
+6. **Scopes**: `zoomapp:inmeeting`.
+7. Save. On the **Local test** page click **Add app now** to install it on your own account
+   (no Zoom review is needed for your own account).
+
+## 2. Configure the server
+
+Set these environment variables on Railway (Variables tab) and redeploy:
+
+```
+ZOOM_CLIENT_ID=...
+ZOOM_CLIENT_SECRET=...
+PUBLIC_URL=https://<your-domain>
+```
+
+`GET /zoom/api/config` reports `configured: true` when they are set.
+
+## 3. Run a session
+
+1. Start your Zoom meeting as host. Make sure breakout rooms are enabled for your account
+   (Zoom web settings > In Meeting (Advanced) > Breakout room).
+2. Open **Apps** in the meeting toolbar and open **Speed Meet**. If it is not listed, visit
+   `https://<your-domain>/zoom/install` once in a browser to install it.
+3. Tick the people who take part, pick minutes per chat, and press **Start rotation**.
+4. Each round the app creates one breakout room per pair, assigns everyone, and opens the rooms.
+   Zoom shows participants the countdown. When the time is up everyone returns to the main room
+   for the seat change and the next round opens automatically. Pause, Rotate now, and End are in the app.
+
+## Notes and limits
+
+- The host stays in the main room. The person taking the breather (odd counts) stays with the host.
+- "Return to main room between rounds" uses Zoom's own countdowns and is the recommended mode.
+  "Move directly between rooms" keeps rooms open and reassigns people; it is experimental.
+- Keep Zoom desktop client up to date (5.13+). If a participant leaves and rejoins, Zoom gives them a
+  new id; the app re-matches by display name, so ask people to keep their names unchanged.
+- Demo without Zoom: open `https://<your-domain>/zoom?fake=1&speed=20` in a browser.

@@ -51,3 +51,9 @@ Tests: `npm test` (pairing algorithm + event service). Browser test: see `e2e/`.
 - State is in memory; one Railway instance is all you need (and all it supports).
 - Video is peer-to-peer (each pair connects directly), so the server carries no media.
 - Identity is per-browser (localStorage), so a refresh reconnects you to the same seat.
+
+## Zoom mode
+
+The same rotation can run inside a Zoom meeting using breakout rooms, with no video served by us.
+The host opens the Speed Meet Zoom App in the meeting; participants install nothing.
+Setup and usage: [docs-zoom-setup.md](docs-zoom-setup.md). Demo without Zoom: `/zoom?fake=1&speed=20`.

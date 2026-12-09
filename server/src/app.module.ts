@@ -1,6 +1,7 @@
 import { Controller, Get, Module } from '@nestjs/common';
 import { EventsGateway } from './events/events.gateway';
 import { EventsService } from './events/events.service';
+import { ZoomModule } from './zoom/zoom.module';
 
 @Controller('api')
 export class ApiController {
@@ -26,6 +27,7 @@ export class ApiController {
 }
 
 @Module({
+  imports: [ZoomModule],
   controllers: [ApiController],
   providers: [EventsService, EventsGateway],
 })
