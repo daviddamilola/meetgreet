@@ -6,6 +6,7 @@ import type { Pair } from './types';
  * Returns rounds[roundIndex] = Pair[] (rooms are filled in by caller).
  */
 export function buildSchedule(ids: string[], eventCode: string): Pair[][] {
+  if (ids.length < 2) return [];
   const players: (string | null)[] = [...ids];
   if (players.length % 2 === 1) players.push(null);
   const n = players.length;
