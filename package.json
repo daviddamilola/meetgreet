@@ -1,0 +1,12 @@
+{
+  "name": "meetgreet",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix client install && npm --prefix server install",
+    "build": "npm --prefix client run build && npm --prefix server run build",
+    "start": "node server/dist/server/src/main.js",
+    "dev": "concurrently -n server,client \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "test": "npm --prefix server test"
+  },
+  "devDependencies": { "concurrently": "^9.1.0" }
+}
