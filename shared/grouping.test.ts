@@ -31,3 +31,20 @@ describe('buildGroupSchedule', () => {
     expect(buildGroupSchedule(ids(10), 3, 3, 7)).toEqual(buildGroupSchedule(ids(10), 3, 3, 7));
   });
 });
+
+describe('team constraints', () => {
+  const teams = { A: 5, B: 5, C: 4, D: 5, E: 5 };
+  const ids: string[] = []; const teamOf = new Map<string, string>();
+  for (const [t, n] of Object.entries(teams)) for (let i = 0; i < n; i++) { const id = `${t}${i}`; ids.push(id); teamOf.set(id, t); }
+  const tf = (id: string) => teamOf.get(id);
+  it('5 teams, rooms of 5, 5 rounds: every cross-team pair once, no teammates together', () => {
+    const r = buildGroupSchedule(ids, 5, 5, 1, tf);
+    const c = coverage(ids, r, tf);
+    expect(c.teammateClashes).toBe(0);
+    expect(c.repeats).toBe(0);
+    expect(c.fraction).toBe(1);
+  });
+  it('never seats teammates together when rooms are no bigger than the team count', () => {
+    for (const size of [2, 3, 4]) expect(coverage(ids, buildGroupSchedule(ids, size, 6, 2, tf), tf).teammateClashes).toBe(0);
+  });
+});
