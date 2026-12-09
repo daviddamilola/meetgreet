@@ -67,9 +67,34 @@ export class EventsGateway implements OnGatewayInit, OnGatewayDisconnect {
     return this.events.resume(c.id);
   }
 
-  @SubscribeMessage('host:setMinutes')
-  setMinutes(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
-    return this.events.setMinutes(c.id, p);
+  @SubscribeMessage('me:update')
+  meUpdate(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    return this.events.updateMe(c.id, p);
+  }
+
+  @SubscribeMessage('me:star')
+  meStar(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    return this.events.star(c.id, p);
+  }
+
+  @SubscribeMessage('call:status')
+  callStatus(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    this.events.callStatus(c.id, p);
+  }
+
+  @SubscribeMessage('host:extend')
+  extend(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    return this.events.extend(c.id, p);
+  }
+
+  @SubscribeMessage('host:setConfig')
+  setConfig(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    return this.events.setConfig(c.id, p);
+  }
+
+  @SubscribeMessage('host:broadcast')
+  broadcastNotice(@ConnectedSocket() c: Socket, @MessageBody() p: any) {
+    return this.events.broadcastNotice(c.id, p);
   }
 
   @SubscribeMessage('host:kick')
