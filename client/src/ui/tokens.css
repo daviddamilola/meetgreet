@@ -1,0 +1,51 @@
+/* Design tokens taken from the Speed Meet design canvas */
+:root {
+  --bg: #f3f4fa; --ink: #171a2e; --ink-2: #454a63; --ink-3: #5a5f7a;
+  --line: #dcdfee; --line-2: #b9bdd6; --surface: #ffffff;
+  --accent: #3d3fdb; --amber: #f5a524; --green: #1f9d55; --red: #d64545;
+  --dark: #171a2e; --dark-line: #2f3355; --dark-muted: #a6abc8; --dark-fg: #f3f4fa;
+  --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-body: 'Figtree', system-ui, sans-serif;
+  --radius: 16px; --radius-sm: 12px; --pad: clamp(20px, 5vw, 56px);
+}
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); } a:hover { color: var(--ink); }
+button, input, select, textarea { font-family: inherit; font-size: inherit; }
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; margin: 0; }
+h1 { font-weight: 600; font-size: clamp(36px, 4.5vw, 56px); line-height: 1; letter-spacing: -0.03em; }
+h2 { font-weight: 600; font-size: 28px; line-height: 1.1; }
+h3 { font-weight: 600; font-size: 20px; line-height: 1.2; }
+.eyebrow { display: block; font-size: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.eyebrow.amber { color: var(--amber); }
+.lede { font-size: 17px; line-height: 1.6; margin: 18px 0 0; max-width: 60ch; color: var(--ink-2); }
+.muted { color: var(--ink-3); } .small { font-size: 14px; }
+.page { max-width: 1160px; margin: 0 auto; padding: 48px var(--pad) 72px; }
+.page.wide { max-width: 1400px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.card.dark { background: var(--dark); color: var(--dark-fg); border-color: var(--dark); }
+.card.dark .muted { color: var(--dark-muted); }
+.stack { display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.split { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.split > .grow { flex: 999 1 520px; min-width: 0; } .split > .side { flex: 1 1 320px; min-width: 0; }
+.field label, .field .label { display: block; font-size: 15px; font-weight: 600; margin-bottom: 8px; color: var(--ink); }
+.field input[type=text], .field input[type=number] { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+.field .hint { display: block; margin-top: 8px; font-size: 14px; color: var(--ink-3); }
+.check { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; }
+.check input { width: 20px; height: 20px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
+.check strong { font-weight: 600; } .check .sub { display: block; font-size: 15px; color: var(--ink-2); }
+.divider { border-top: 1px solid var(--line); padding-top: 18px; }
+.big-number { display: block; font-family: var(--font-display); font-weight: 700; font-size: 64px; line-height: 1; letter-spacing: -0.03em; }
+.stat-number { display: block; font-family: var(--font-display); font-weight: 600; font-size: 36px; line-height: 1.1; letter-spacing: -0.02em; }
+.timer { font-family: var(--font-display); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; }
+.timer.warn { color: var(--red); }
+.status-banner { background: var(--amber); color: var(--ink); border-radius: var(--radius-sm); padding: 12px 16px; font-weight: 600; }
+.notice { background: var(--dark); color: var(--dark-fg); border-radius: var(--radius-sm); padding: 12px 16px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: middle; }
+.dot.off { background: var(--line-2); } .dot.amber { background: var(--amber); } .dot.red { background: var(--red); }
+video { background: #0e1020; border-radius: var(--radius); }
+@media (max-width: 720px) { .card { padding: 20px; } .page { padding-top: 28px; } }
