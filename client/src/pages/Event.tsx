@@ -1,125 +1,96 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { pairOf, peerOf, ROLE_LABEL, type Profile, type Role } from '../../../shared/types';
 import { useEventState } from '../hooks/useEventState';
 import { useLocalMedia } from '../hooks/useLocalMedia';
 import { getSocket } from '../hooks/useSocket';
-import { getName, getParticipantId, setName as saveName } from '../lib/identity';
-import Timer from '../components/Timer';
-import ParticipantList from '../components/ParticipantList';
-import HostControls from '../components/HostControls';
-import VideoCall from '../components/VideoCall';
+import { getParticipantId, getProfile, setProfile as saveProfile, ROLES } from '../lib/identity';
+import { AppHeader, Button, Chips } from '../ui';
+import Lobby from '../screens/Lobby';
+import Round from '../screens/Round';
+import Rotate from '../screens/Rotate';
+import SitOut from '../screens/SitOut';
+import HostConsole from '../screens/HostConsole';
+import HostBar from '../screens/HostBar';
+import Wrap from '../screens/Wrap';
 
-function LocalPreview({ stream, error, retry }: { stream: MediaStream | null; error: string | null; retry: () => void }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => { if (ref.current) ref.current.srcObject = stream; }, [stream]);
+function JoinCard({ code, onDone }: { code: string; onDone: (p: Profile) => void }) {
+  const init = getProfile();
+  const [name, setName] = useState(init?.name ?? '');
+  const [role, setRole] = useState<Role>(init?.role ?? 'builder');
+  const [line, setLine] = useState(init?.line ?? '');
   return (
-    <div className="card">
-      <h3>Camera check</h3>
-      {stream ? <video ref={ref} autoPlay playsInline muted className="preview" /> : (
-        <p className="muted">{error ? `Camera/mic unavailable: ${error}` : 'Requesting camera and microphone...'}</p>
-      )}
-      {error && <button className="btn" onClick={retry}>Try again</button>}
-    </div>
+    <>
+      <AppHeader right={<span>Session {code}</span>} />
+      <main className="page">
+        <form className="card" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); if (name.trim()) onDone({ name: name.trim(), role, line: line.trim() }); }}>
+          <h2>Join session {code}</h2>
+          <div className="field"><label htmlFor="jname">Your name</label><input id="jname" type="text" value={name} onChange={(e) => setName(e.target.value)} /></div>
+          <div className="field"><span className="label">You are here as</span><Chips options={ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }))} value={role} onChange={setRole} /></div>
+          <div className="field"><label htmlFor="jline">One line people will see when they meet you</label><input id="jline" type="text" value={line} onChange={(e) => setLine(e.target.value)} /></div>
+          <Button type="submit" variant="primary" disabled={!name.trim()}>Join</Button>
+        </form>
+      </main>
+    </>
   );
 }
 
-export default function Event({ code }: { code: string }) {
-  const myId = getParticipantId();
-  const [name, setName] = useState<string | null>(getName() || null);
-  const [draft, setDraft] = useState('');
-  const { state, error, connected, offset, endsAt } = useEventState(code, name);
+export default function Event({ code, view }: { code: string; view?: 'console' }) {
+  const [profile, setProfileState] = useState<Profile | null>(getProfile());
+  const { state, error, connected, offset, endsAt } = useEventState(code, profile);
   const media = useLocalMedia();
-  const [copied, setCopied] = useState(false);
+  const myId = getParticipantId();
 
-  if (!name) {
-    return (
-      <form className="card narrow" onSubmit={(e) => { e.preventDefault(); const n = draft.trim(); if (n) { saveName(n); setName(n); } }}>
-        <h2>Join {code}</h2>
-        <label>Your name<input autoFocus required value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
-        <button className="btn primary" type="submit">Continue</button>
-      </form>
-    );
-  }
+  if (!profile) return <JoinCard code={code} onDone={(p) => { saveProfile(p); setProfileState(p); }} />;
   if (!state) {
-    return <div className="card narrow">{error ? <p className="error">{error}</p> : <p>Joining {code}...</p>}</div>;
+    return (
+      <>
+        <AppHeader />
+        <main className="page">{error ? <div className="status-banner" role="alert">{error}</div> : <p className="muted">Connecting to session {code}…</p>}</main>
+      </>
+    );
   }
 
-  const link = `${location.origin}/e/${state.code}`;
-  const isHost = !!state.hostToken;
-  const round = state.currentRound;
-  const byId = new Map(state.participants.map((p) => [p.id, p]));
-  const pair = round?.pairs.find((x) => x.a === myId || x.b === myId) ?? null;
-  const peerId = pair ? (pair.a === myId ? pair.b : pair.a) : null;
-  const kick = isHost ? (id: string) => getSocket().emit('host:kick', { participantId: id }, () => {}) : undefined;
-  const timerProps = {
-    endsAt: round?.endsAt ?? endsAt, offset,
-    frozenMs: state.phase === 'paused' ? state.pausedRemainingMs ?? 0 : undefined,
-    roundIndex: round?.index ?? null,
+  const isHost = !!state.hostToken || state.hostId === myId;
+  const onProfile = (p: Profile) => {
+    saveProfile(p);
+    setProfileState(p);
+    getSocket().emit('me:update', p, () => {});
   };
-
-  let main: React.ReactNode;
-  if (state.phase === 'lobby') {
-    main = (
-      <>
-        <div className="card center-text"><h2>Waiting for host to start</h2><p className="muted">{state.participants.length} here so far.</p></div>
-        <LocalPreview stream={media.stream} error={media.error} retry={media.retry} />
-      </>
-    );
-  } else if (state.phase === 'finished') {
-    const others = state.participants.filter((p) => p.id !== myId);
-    main = (
-      <div className="card center-text">
-        <h2>That's a wrap! You met {Math.max(0, state.participants.length - 1)} people</h2>
-        <ul className="plain">{others.map((p) => <li key={p.id}>{p.name}</li>)}</ul>
-      </div>
-    );
-  } else if (!pair) {
-    main = <div className="card center-text"><h2>You joined after the start; you'll be included if the host restarts.</h2><Timer {...timerProps} /></div>;
-  } else if (!peerId) {
-    main = <div className="card center-text"><h2>You sit out this round, grab a coffee</h2><Timer {...timerProps} /></div>;
-  } else {
-    main = (
-      <>
-        <div className="card center-text">
-          <div className="muted">You're talking with</div>
-          <h2>{byId.get(peerId)?.name ?? 'Your partner'}</h2>
-          <Timer {...timerProps} />
-          {state.phase === 'paused' && <div className="banner">Paused by host</div>}
-        </div>
-        <VideoCall key={pair.room} room={pair.room} peerId={peerId} peerName={byId.get(peerId)?.name ?? 'partner'} myId={myId}
-          localStream={media.stream} mediaReady={!!media.stream || !!media.error} micOn={media.micOn} camOn={media.camOn} toggleMic={media.toggleMic} toggleCam={media.toggleCam} />
-      </>
-    );
-  }
-
-  return (
-    <div className="event">
-      <div className="topbar card">
-        <div>
-          <h1>{state.title}</h1>
-          <div className="muted">
-            {round && state.phase !== 'finished' ? `Round ${round.index + 1} of ${state.totalRounds}` : state.phase}
-            {!connected && ' · reconnecting...'}
-          </div>
-        </div>
-        <div className="codebox">
-          <div className="code">{state.code}</div>
-          <button className="btn small" onClick={() => { void navigator.clipboard?.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-            {copied ? 'Copied!' : 'Copy join link'}
-          </button>
-        </div>
-      </div>
-      {state.phase === 'paused' && !pair && <div className="banner">Paused by host</div>}
-      {error && <p className="error">{error}</p>}
-      <div className="layout">
-        <section className="main">{main}</section>
-        <aside>
-          {isHost && <HostControls state={state} />}
-          <div className="card">
-            <h3>Participants ({state.participants.length})</h3>
-            <ParticipantList participants={state.participants} myId={myId} onKick={kick} />
-          </div>
-        </aside>
-      </div>
-    </div>
+  const common = { state, myId, offset, endsAt };
+  const console_ = view === 'console' && isHost;
+  const fresh = state.notice && Date.now() + offset - state.notice.at < 2 * 60 * 1000;
+  const wrap = (body: React.ReactNode, banners = true) => (
+    <>
+      {!connected && <div className="status-banner" role="status" style={{ position: 'fixed', top: 12, right: 12, zIndex: 50, padding: '6px 14px', borderRadius: 999 }}>Reconnecting…</div>}
+      {banners && fresh && <div className="notice" role="status" style={{ margin: '12px var(--pad) 0' }}>{state.notice!.text}</div>}
+      {body}
+    </>
   );
+
+  switch (state.phase) {
+    case 'lobby':
+      if (console_ || (isHost && !state.config.hostInRotation)) return wrap(<HostConsole {...common} />, false);
+      return wrap(<Lobby state={state} myId={myId} media={media} onProfile={onProfile} />);
+    case 'finished':
+      return wrap(<Wrap state={state} myId={myId} code={code} />);
+    case 'rotating':
+      return wrap(console_ ? <HostConsole {...common} /> : <Rotate {...common} />, !console_);
+    default: {
+      if (console_) return wrap(<HostConsole {...common} />, false);
+      const pair = pairOf(state.currentRound, myId);
+      if (!pair) {
+        return wrap(
+          <>
+            <AppHeader right={<span>{state.config.title}</span>} />
+            <main className="page"><div className="card" style={{ maxWidth: 560 }}>
+              <h2>You joined after the start</h2>
+              <p className="muted" style={{ margin: 0 }}>This round is already paired. You will be seated when the host starts a new session, or you can wait and watch for a gap.</p>
+            </div></main>
+          </>,
+        );
+      }
+      if (!peerOf(state.currentRound, myId)) return wrap(<><SitOut {...common} code={code} /></>);
+      return wrap(<>{isHost && <HostBar state={state} offset={offset} />}<Round key={pair.room} {...common} media={media} isHost={isHost} /></>);
+    }
+  }
 }

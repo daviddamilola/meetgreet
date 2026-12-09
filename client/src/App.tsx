@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import Home from './pages/Home';
+import Setup from './pages/Setup';
 import Event from './pages/Event';
 
 export function navigate(path: string) {
@@ -14,11 +14,10 @@ export default function App() {
     window.addEventListener('popstate', f);
     return () => window.removeEventListener('popstate', f);
   }, []);
-  const m = path.match(/^\/e\/([A-Za-z0-9]+)/);
-  return (
-    <div className="app">
-      <header><a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>Speed Meet</a></header>
-      <main>{m ? <Event key={m[1].toUpperCase()} code={m[1].toUpperCase()} /> : <Home />}</main>
-    </div>
-  );
+  const m = path.match(/^\/e\/([A-Za-z0-9]+)(\/console)?\/?$/);
+  if (m) {
+    const code = m[1].toUpperCase();
+    return <Event key={code} code={code} view={m[2] ? 'console' : undefined} />;
+  }
+  return <Setup />;
 }
