@@ -52,6 +52,7 @@ export class RealZoomAdapter implements ZoomAdapter {
   private box() { return (this.sdkBox ??= import('@zoom/appssdk').then((m) => ({ s: m.default as any }))); }
   readonly speed = 1;
   private loggedRooms = false;
+  diagnostics = '';
 
   async init() {
     await call('config', async () => (await this.box()).s.config({ version: '0.16', popoutSize: { width: 900, height: 720 }, capabilities: CAPABILITIES } as any));
@@ -99,7 +100,12 @@ export class RealZoomAdapter implements ZoomAdapter {
    */
   async getRooms(): Promise<{ rooms: ZoomRoom[]; open: boolean }> {
     const raw: any = await call('getBreakoutRoomList', async () => (await this.box()).s.getBreakoutRoomList());
-    if (!this.loggedRooms) { this.loggedRooms = true; console.log('[zoom] getBreakoutRoomList raw response', JSON.stringify(raw)); }
+    if (!this.loggedRooms) {
+      this.loggedRooms = true;
+      console.log('[zoom] getBreakoutRoomList raw response', JSON.stringify(raw));
+      const first = raw?.rooms?.[0] ?? (Array.isArray(raw) ? raw[0] : undefined);
+      this.diagnostics = `getBreakoutRoomList keys: ${Object.keys(raw ?? {}).join(',') || typeof raw}; first room keys: ${first ? Object.keys(first).join(',') : 'none'}`;
+    }
     const rooms = this.normalize(raw);
     let open: boolean;
     const st = raw?.state ?? raw?.status;
@@ -170,7 +176,8 @@ export class FakeZoomAdapter implements ZoomAdapter {
   private nameOf(uuid: string) { return this.participants.find((p) => p.participantUUID === uuid)?.screenName ?? uuid; }
 
   async init() { return { context: 'inMeeting', role: 'host', screenName: 'You (Host)', participantUUID: 'fake-host', unsupported: [] }; }
-  async getParticipants() { return this.participants.map((p) => ({ ...p })); }
+  // Like Zoom: from the main room the host only sees people who are in the main room.
+  async getParticipants() { return this.participants.filter((p) => !this.location.get(p.participantUUID)).map((p) => ({ ...p })); }
 
   private roomView(r: FakeRoom): ZoomRoom {
     const inRoom = this.participants.filter((p) => this.location.get(p.participantUUID) === r.uuid).map((p) => ({ ...p }));

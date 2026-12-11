@@ -178,7 +178,7 @@ export class Orchestrator {
         people[id] = { ...people[id], participantUUID: match.participantUUID };
         this.log('warn', `${name} rejoined with a new id; re-matched by name.`);
       } else {
-        if (c) this.log('error', `${name} is no longer in the meeting; they sit out until they return.`);
+        if (c) this.log('error', `${name} is not in the main room right now; they sit out this round and rejoin when they are back.`);
         this.cur[id] = null;
         absent.push(id);
       }
@@ -201,11 +201,22 @@ export class Orchestrator {
   }
   private nm(id: string) { return this.s.people[id]?.screenName ?? id; }
 
+  private loggedRoomShape = false;
   private async assignAll(items: { uuid: string; room: string | null }[]) {
     for (let i = 0; i < items.length && !this.stopped; i++) {
       const it = items[i];
-      try { await this.adapter.assign(it.uuid, it.room); }
-      catch (e) { this.log('error', `Could not move ${this.nameByUuid(it.uuid)}: ${msg(e)}`); }
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 4 && !this.stopped; attempt++) {
+        try { await this.adapter.assign(it.uuid, it.room); lastErr = null; break; }
+        catch (e) {
+          lastErr = e;
+          const m = msg(e);
+          if (!/\[(10078|10103|10083)\]/.test(m) || attempt === 3) break; // only retry "not in room / assign failed / changing rooms"
+          this.log('warn', `Moving ${this.nameByUuid(it.uuid)} failed (${m}); retrying in 2 s…`);
+          await this.sleep(2000);
+        }
+      }
+      if (lastErr) this.log('error', `Could not move ${this.nameByUuid(it.uuid)}: ${msg(lastErr)}`);
       if (i < items.length - 1) await this.sleep(this.gapMs);
     }
   }
@@ -249,7 +260,12 @@ export class Orchestrator {
 
   private async closeIfOpen() {
     try {
-      const { open } = await this.adapter.getRooms();
+      const { open, rooms } = await this.adapter.getRooms();
+      if (!this.loggedRoomShape) {
+        this.loggedRoomShape = true;
+        const diag = (this.adapter as { diagnostics?: string }).diagnostics;
+        this.log('info', `Room list check: open=${open}, ${rooms.length} rooms, ${rooms.reduce((n, r) => n + (r.participants?.length ?? 0), 0)} people listed in rooms.${diag ? ' ' + diag : ''}`);
+      }
       if (open) await this.adapter.close();
     } catch (e) { this.log('warn', `Closing rooms: ${msg(e)}`); }
   }
@@ -257,15 +273,22 @@ export class Orchestrator {
   private async waitReturn(present: string[]) {
     this.setPhase('waitingReturn');
     const deadline = Date.now() + this.returnTimeoutMs;
+    const nameOf = (u: string) => this.nameByUuid(u);
+    let lastMissing = '';
     for (;;) {
       if (this.stopped) return;
       try {
-        const [{ rooms, open }, parts] = await Promise.all([this.adapter.getRooms(), this.adapter.getParticipants()]);
-        const inMeeting = new Set(parts.map((p) => p.participantUUID));
-        const inRooms = new Set(rooms.flatMap((x) => (x.participants ?? []).map((p) => p.participantUUID)));
-        if (!open && present.every((u) => !inMeeting.has(u) || !inRooms.has(u))) return;
+        // From the main room the host's participant list only shows people who are back in the main room,
+        // so "visible (by id, or by name for people who came back with a new id)" is the signal we trust.
+        const [parts, { open }] = await Promise.all([this.adapter.getParticipants(), this.adapter.getRooms()]);
+        const ids = new Set(parts.map((p) => p.participantUUID));
+        const names = new Set(parts.map((p) => p.screenName));
+        const missing = present.filter((u) => !ids.has(u) && !names.has(nameOf(u)));
+        if (missing.length === 0 && !open) { this.log('info', 'Everyone is back in the main room.'); return; }
+        const key = missing.length ? missing.map(nameOf).join(', ') : 'the rooms to close';
+        if (key !== lastMissing) { lastMissing = key; this.log('info', `Waiting for ${key} to return to the main room…`); }
       } catch (e) { this.log('warn', `Polling for return: ${msg(e)}`); }
-      if (Date.now() > deadline) { this.log('warn', 'Not everyone came back within 60 s; continuing anyway.'); return; }
+      if (Date.now() > deadline) { this.log('warn', `Not everyone came back within ${Math.round(this.returnTimeoutMs / 1000)} s; continuing with whoever is here.`); return; }
       await this.sleep(this.pollMs);
     }
   }
