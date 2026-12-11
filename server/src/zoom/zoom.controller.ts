@@ -7,13 +7,6 @@ import { ZoomService } from './zoom.service';
 
 const publicDir = join(__dirname, '..', '..', '..', '..', 'public');
 
-const OWASP_HEADERS: Record<string, string> = {
-  'Strict-Transport-Security': 'max-age=31536000',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' appssdk.zoom.us; connect-src 'self'; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src fonts.gstatic.com; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'",
-};
 
 function parseCookies(header?: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -93,7 +86,6 @@ export class ZoomController {
     const key = req.path.replace(/^\/zoom\//, '').replace(/\/$/, '') as keyof typeof PAGES;
     const html = renderPage(key, this.zoom.publicUrl);
     if (!html) return res.status(404).type('text/plain').send('not found');
-    for (const [k, v] of Object.entries(OWASP_HEADERS)) res.setHeader(k, v);
     res.type('html').send(html);
   }
 
@@ -112,7 +104,6 @@ export class ZoomController {
         this.log.warn('zoom context invalid');
       }
     }
-    for (const [k, v] of Object.entries(OWASP_HEADERS)) res.setHeader(k, v);
     res.sendFile(file);
   }
 }
