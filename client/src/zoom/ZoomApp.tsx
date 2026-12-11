@@ -8,16 +8,30 @@ import { parseTeams, matchNames, teamOfFactory } from './teams';
 import { Orchestrator, type OrchestratorState, type Settings, type Strategy } from './orchestrator';
 
 const adapter: ZoomAdapter = createAdapter();
-type Boot = { status: 'loading' } | { status: 'error'; error: string } | { status: 'blocked'; context: string; role: string } | { status: 'ready'; me: { screenName: string; role: string; participantUUID: string }; participants: ZoomParticipant[] };
+type Boot = { status: 'loading' } | { status: 'error'; error: string } | { status: 'blocked'; context: string; role: string } | { status: 'ready'; me: { screenName: string; role: string; participantUUID: string; unsupported: string[] }; participants: ZoomParticipant[] };
 
 const PHASE_LABEL: Record<string, string> = {
   idle: 'Ready', opening: 'Opening rooms and moving people', running: 'Chats are running', paused: 'Paused',
   closing: 'Closing rooms', waitingReturn: 'Waiting for everyone to return to the main room…', finished: 'Finished', error: 'Something went wrong',
 };
 
+export const BREAKOUT_HELP = [
+  'In the Zoom web portal: Settings → In Meeting (Advanced) → turn on "Breakout room", then start a NEW meeting. The host toolbar should show a Breakout Rooms button.',
+  'In the Marketplace app: Features → Zoom App SDK must include createBreakoutRooms, configureBreakoutRooms, openBreakoutRooms, closeBreakoutRooms, assignParticipantToBreakoutRoom and getBreakoutRoomList. If you added them after installing, remove the app and "Add app now" again.',
+  'Use an up-to-date Zoom desktop client (5.13 or newer) and open the app as the meeting host.',
+];
+export function BreakoutHelp({ title }: { title: string }) {
+  return (
+    <section className="card" role="alert" style={{ borderColor: 'var(--amber)' }}>
+      <h3>{title}</h3>
+      <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--ink-2)' }}>{BREAKOUT_HELP.map((t) => <li key={t}>{t}</li>)}</ol>
+    </section>
+  );
+}
+
 export default function ZoomApp() {
   const [boot, setBoot] = useState<Boot>({ status: 'loading' });
-  const [orch, setOrch] = useState<{ o: Orchestrator; state: OrchestratorState } | null>(null);
+    const [orch, setOrch] = useState<{ o: Orchestrator; state: OrchestratorState } | null>(null);
   const [lastSettings, setLastSettings] = useState<Settings | null>(null);
 
   const load = async () => {
@@ -62,6 +76,9 @@ export default function ZoomApp() {
           <section className="card"><h1 style={{ fontSize: 36 }}>Open this app from inside a Zoom meeting as the host</h1>
             <p className="muted" style={{ margin: 0 }}>Speed Meet needs to move people between breakout rooms, which only a host or co-host can do.</p>
             <p className="small muted" style={{ margin: 0 }}>What we got: context "{boot.context || 'unknown'}", role "{boot.role || 'unknown'}".</p></section>
+        )}
+        {boot.status === 'ready' && !orch && boot.me.unsupported.length > 0 && (
+          <div style={{ marginBottom: 24 }}><BreakoutHelp title={`Zoom reports breakout-room controls are not available in this meeting (${boot.me.unsupported.join(', ')}). Check these before starting:`} /></div>
         )}
         {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} onStart={start} initial={lastSettings} />}
         {boot.status === 'ready' && orch && orch.state.phase !== 'finished' && <LiveView o={orch.o} state={orch.state} settings={lastSettings!} />}
@@ -240,6 +257,7 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
               </span></div>
             <RoundDots total={state.totalRounds} done={state.roundIndex} current={state.roundIndex} />
             {state.error && <div className="status-banner" role="alert">{state.error}</div>}
+            {state.error && /\[1006[67]\]/.test(state.error) && <BreakoutHelp title="Zoom refused the breakout-room call. Fix one of these, then press End rotation and start again:" />}
           </section>
           <section className="card" aria-labelledby="pairs">
             <h2 id="pairs">This round</h2>

@@ -10,7 +10,7 @@ export interface ZoomConfigureOpts {
 export interface ZoomAdapter {
   readonly kind: 'real' | 'fake';
   readonly speed: number;
-  init(): Promise<{ context: string; role: string; screenName: string; participantUUID: string }>;
+  init(): Promise<{ context: string; role: string; screenName: string; participantUUID: string; unsupported: string[] }>;
   getParticipants(): Promise<ZoomParticipant[]>;
   createRooms(names: string[]): Promise<ZoomRoom[]>;
   getRooms(): Promise<{ rooms: ZoomRoom[]; open: boolean }>;
@@ -37,6 +37,7 @@ async function call<T>(name: string, fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } catch (e) { throw toError(name, e); }
 }
 
+export const BREAKOUT_APIS = ['getBreakoutRoomList', 'createBreakoutRooms', 'configureBreakoutRooms', 'openBreakoutRooms', 'closeBreakoutRooms', 'assignParticipantToBreakoutRoom'];
 const CAPABILITIES = [
   'getRunningContext', 'getUserContext', 'getMeetingUUID', 'getMeetingParticipants', 'getBreakoutRoomList', 'createBreakoutRooms',
   'configureBreakoutRooms', 'openBreakoutRooms', 'closeBreakoutRooms', 'assignParticipantToBreakoutRoom',
@@ -56,7 +57,14 @@ export class RealZoomAdapter implements ZoomAdapter {
     await call('config', async () => (await this.box()).s.config({ version: '0.16', popoutSize: { width: 900, height: 720 }, capabilities: CAPABILITIES } as any));
     const rc: any = await call('getRunningContext', async () => (await this.box()).s.getRunningContext());
     const uc: any = await call('getUserContext', async () => (await this.box()).s.getUserContext());
-    return { context: String(rc?.context ?? ''), role: String(uc?.role ?? ''), screenName: String(uc?.screenName ?? ''), participantUUID: String(uc?.participantUUID ?? '') };
+    // Which breakout APIs does this client/meeting actually allow? (error 10066 at runtime otherwise)
+    let unsupported: string[] = [];
+    try {
+      const sup: any = await (await this.box()).s.getSupportedJsApis();
+      const list: string[] = (sup?.supportedApis ?? sup?.apis ?? []).map(String);
+      if (list.length) unsupported = BREAKOUT_APIS.filter((a) => !list.includes(a));
+    } catch { /* older clients: ignore */ }
+    return { context: String(rc?.context ?? ''), role: String(uc?.role ?? ''), screenName: String(uc?.screenName ?? ''), participantUUID: String(uc?.participantUUID ?? ''), unsupported };
   }
 
   async getParticipants(): Promise<ZoomParticipant[]> {
@@ -161,7 +169,7 @@ export class FakeZoomAdapter implements ZoomAdapter {
   private err(code: number, msg: string) { const e = new Error(`${msg}`); (e as Error & { code?: number }).code = code; return e; }
   private nameOf(uuid: string) { return this.participants.find((p) => p.participantUUID === uuid)?.screenName ?? uuid; }
 
-  async init() { return { context: 'inMeeting', role: 'host', screenName: 'You (Host)', participantUUID: 'fake-host' }; }
+  async init() { return { context: 'inMeeting', role: 'host', screenName: 'You (Host)', participantUUID: 'fake-host', unsupported: [] }; }
   async getParticipants() { return this.participants.map((p) => ({ ...p })); }
 
   private roomView(r: FakeRoom): ZoomRoom {
