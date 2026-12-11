@@ -44,6 +44,16 @@ export default function ZoomApp() {
     } catch (e) { setBoot({ status: 'error', error: e instanceof Error ? e.message : String(e) }); }
   };
   useEffect(() => { void load(); }, []);
+  // While in setup, keep the participant list live: Zoom's participant events plus a 5 s poll as a fallback.
+  const refreshParticipants = async () => {
+    try { const participants = await adapter.getParticipants(); setBoot((b) => (b.status === 'ready' ? { ...b, participants } : b)); } catch { /* keep the old list */ }
+  };
+  useEffect(() => {
+    if (boot.status !== 'ready' || orch) return;
+    const off = adapter.onChange(() => void refreshParticipants());
+    const t = setInterval(() => void refreshParticipants(), 5000);
+    return () => { off(); clearInterval(t); };
+  }, [boot.status, orch]);
   const orchRef = useRef<Orchestrator | null>(null);
   orchRef.current = orch?.o ?? null;
   useEffect(() => () => orchRef.current?.dispose(), []);
@@ -80,7 +90,7 @@ export default function ZoomApp() {
         {boot.status === 'ready' && !orch && boot.me.unsupported.length > 0 && (
           <div style={{ marginBottom: 24 }}><BreakoutHelp title={`Zoom reports breakout-room controls are not available in this meeting (${boot.me.unsupported.join(', ')}). Check these before starting:`} /></div>
         )}
-        {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} onStart={start} initial={lastSettings} />}
+        {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} onStart={start} initial={lastSettings} onRefresh={() => void refreshParticipants()} />}
         {boot.status === 'ready' && orch && orch.state.phase !== 'finished' && <LiveView o={orch.o} state={orch.state} settings={lastSettings!} />}
         {boot.status === 'ready' && orch && orch.state.phase === 'finished' && <FinishedView state={orch.state} teamOf={lastSettings?.teamOf} onAgain={() => void reset()} />}
       </main>
@@ -89,8 +99,15 @@ export default function ZoomApp() {
 }
 
 /* ------------------------------------------------------------------ setup */
-function SetupView({ participants, onStart, initial }: { participants: ZoomParticipant[]; onStart: (s: Settings, selected: ZoomParticipant[]) => void; initial: Settings | null }) {
+function SetupView({ participants, onStart, initial, onRefresh }: { participants: ZoomParticipant[]; onStart: (s: Settings, selected: ZoomParticipant[]) => void; initial: Settings | null; onRefresh: () => void }) {
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(participants.map((p) => [p.participantUUID, p.role !== 'host' && p.role !== 'coHost'])));
+  useEffect(() => {
+    setChecked((c) => {
+      const next = { ...c }; let changed = false;
+      for (const p of participants) if (!(p.participantUUID in next)) { next[p.participantUUID] = p.role !== 'host' && p.role !== 'coHost'; changed = true; }
+      return changed ? next : c;
+    });
+  }, [participants]);
   const [minutes, setMinutes] = useState(initial?.minutes ?? 3.5);
   const [minText, setMinText] = useState(String(minutes));
   const setMin = (v: number) => { setMinutes(v); setMinText(String(v)); };
@@ -151,6 +168,8 @@ function SetupView({ participants, onStart, initial }: { participants: ZoomParti
               <Button variant="ghost" onClick={() => setChecked(Object.fromEntries(participants.map((p) => [p.participantUUID, true])))}>Select all</Button>
               <Button variant="ghost" onClick={() => setChecked(Object.fromEntries(participants.map((p) => [p.participantUUID, false])))}>Select none</Button>
               <span className="muted small">{n} of {participants.length} selected</span>
+              <Button variant="ghost" onClick={onRefresh} aria-label="Refresh participant list">Refresh</Button>
+              <span className="muted small">Updates as people join</span>
             </div>
             <div className="stack" style={{ gap: 4 }}>
               {participants.map((p) => (
