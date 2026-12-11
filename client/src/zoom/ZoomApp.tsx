@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chips, Logo, RoundDots } from '../ui';
 import { fullRounds } from '../../../shared/types';
-import { buildGroupSchedule, coverage } from '../../../shared/grouping';
+import { buildGroupSchedule, coverage, roomSizes } from '../../../shared/grouping';
 import { fmtMinutes, formatMs } from '../lib/time';
 import { createAdapter, type ZoomAdapter, type ZoomParticipant } from './adapter';
 import { parseTeams, matchNames, teamOfFactory } from './teams';
@@ -147,7 +147,11 @@ function SetupView({ participants, selfUUID, onStart, initial, onRefresh }: { pa
     return Math.max(1, Math.ceil((n - (solo ? 1 : minTeam)) / (roomSize - 1)));
   }, [teamOf, n, roomSize, selected]);
   const rounds = roomSize === 2 && !teamOf ? Math.max(1, Math.min(byTime, fullRounds(n))) : Math.max(1, Math.min(byTime, needed));
-  const rooms = Math.ceil(n / roomSize);
+  const largestTeam = useMemo(() => { if (!teamOf) return 0; const c = new Map<string, number>(); for (const p of selected) { const t = teamOf(p.participantUUID); if (t !== undefined) c.set(t, (c.get(t) ?? 0) + 1); } return Math.max(0, ...c.values()); }, [teamOf, selected]);
+  const sizes = roomSizes(n, roomSize, largestTeam);
+  const rooms = sizes.length;
+  const bigger = sizes.filter((s) => s > roomSize).length; // rooms that take one extra person so nobody is left out
+  const smaller = sizes.filter((s) => s < roomSize).length;
   const longest = () => {
     const r = Number.isFinite(needed) ? needed : rounds;
     const m = Math.floor(((budget / r) - seat / 60) * 4) / 4;
@@ -225,11 +229,11 @@ function SetupView({ participants, selfUUID, onStart, initial, onRefresh }: { pa
         <aside className="side card dark" style={{ position: 'sticky', top: 16 }}>
           <span className="eyebrow amber">Your schedule</span>
           <div><span className="big-number">{fmtMinutes(total)}</span><span className="muted">start to finish, with {seat} seconds to change seats</span></div>
-          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{rooms} room{rooms === 1 ? '' : 's'} of up to {roomSize} running at once</span>
+          <div><span className="muted small">Rounds</span><span className="stat-number">{rounds}</span><span className="muted small">{rooms} room{rooms === 1 ? '' : 's'} of {bigger || smaller ? `${Math.min(...sizes)} to ${Math.max(...sizes)}` : roomSize} running at once</span>
             <span className="muted small" data-testid="round-length" style={{ display: 'block' }}>{rounds} round{rounds === 1 ? '' : 's'} of {formatMs(minutes * 60000)}</span>
             <span className="muted small" data-testid="total-exact" style={{ display: 'block' }}>Exactly {(Math.round(total * 10) / 10).toString()} min in total</span></div>
           {cov && <p style={{ margin: 0 }} data-testid="coverage">{coverageText(n, cov, !!teamOf)}</p>}
-          <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : roomSize > 2 ? (n % roomSize === 0 ? 'Rooms are all the same size.' : 'Rooms are as even as possible.') : n % 2 === 1 ? `${n} is an odd number, so one person takes a breather each round.` : `${n} is an even number, so nobody sits out.`}</p>
+          <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : bigger > 0 ? `Nobody sits out: ${bigger} room${bigger === 1 ? ' has' : 's have'} ${roomSize + 1} people instead of ${roomSize}.` : smaller > 0 ? 'Nobody sits out: rooms are as even as possible.' : 'Rooms are all the same size and nobody sits out.'}</p>
           <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy, roomSize, rounds, teamOf }, selected)}>Start rotation</Button>
         </aside>
       </div>

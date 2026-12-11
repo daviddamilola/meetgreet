@@ -34,18 +34,18 @@ meeting (Apps panel). Participants need nothing installed: Zoom moves them.
 - The Zoom client UA contains "ZoomApps/1.0".
 
 ## Product behaviour (Zoom mode)
-- Host-only orchestration from the main room. Host is NOT in the rotation (they stay in the main room with the breather person).
+- Host-only orchestration from the main room. Host is NOT in the rotation (they stay in the main room; nobody else does: odd counts give one room an extra person).
 - Setup inside the app: list meeting participants (from getMeetingParticipants, excluding the host and co-hosts by default, with checkboxes),
   minutes per chat (2/3/4/5), seat-change seconds (default 15), strategy:
   - "Return to main room between rounds" (DEFAULT, uses Zoom's native countdowns): per round -> createBreakoutRooms(names Chat 1..k),
-    assign each pair (breather left in main), configure { automaticallyMoveParticipantsIntoRooms: true, closeAfter: minutes, countDown: seatChangeSeconds,
+    assign each room (remainder spread so no one is left out), configure { automaticallyMoveParticipantsIntoRooms: true, closeAfter: minutes, countDown: seatChangeSeconds,
     automaticallyMoveParticipantsIntoMainRoom: true }, openBreakoutRooms(). Round timer in the app mirrors closeAfter. When rooms report closed
     (poll getBreakoutRoomList every 2s + onMeetingConfigChanged/onBreakoutRoomChange), wait until all scheduled participants are back
     (getMeetingParticipants), then start the next round. "Rotate now" = closeBreakoutRooms() early. Pause = cancel the app timer and
     configureBreakoutRooms({ closeAfter: 0 }); Resume = configureBreakoutRooms({ closeAfter: remainingMinutes rounded up }) (document this approximation).
   - "Move directly between rooms" (experimental): create k rooms once, open, then each round reassign everyone with assignParticipantToBreakoutRoom
     while open; app timer drives rounds; close at the end.
-- Live view: round X of Y, pairs table (name <-> name, breather), countdown, progress, log of SDK actions/errors, Pause/Resume, Rotate now, End rotation
+- Live view: round X of Y, rooms table, countdown, progress, log of SDK actions/errors, Pause/Resume, Rotate now, End rotation
   (closeBreakoutRooms + stop). Finished: list of rounds played.
 - Everything runs in the host's Zoom client; our server only serves the page, handles OAuth install, decrypts context, and sends headers. No socket needed.
 - A FAKE adapter (`?fake=1` or when `window.zoomSdk` is absent and VITE_ZOOM_FAKE) simulates 12 participants and room state transitions with timers so the UI

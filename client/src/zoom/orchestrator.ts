@@ -210,12 +210,20 @@ export class Orchestrator {
 
   private effectiveGroups(r: number): { groups: EffGroup[]; present: string[] } {
     const groups: EffGroup[] = [];
+    const strays: { id: string; missing: string[] }[] = [];
     for (const g of this.s.rounds[r]) {
       if (g.length < 2) continue;
       const here = g.filter((id) => this.cur[id]);
       const missing = g.filter((id) => !this.cur[id]);
       if (here.length >= 2) groups.push({ uuids: here.map((id) => this.cur[id] as string), ids: here });
-      else if (here.length === 1) this.log('warn', `${this.nm(missing[0])} is missing, so ${this.nm(here[0])} stays in the main room this round.`);
+      else if (here.length === 1) strays.push({ id: here[0], missing });
+    }
+    // Someone whose room-mates are all missing joins the smallest room instead of sitting out.
+    for (const st of strays) {
+      if (!groups.length) { this.log('warn', `${this.nm(st.missing[0])} is missing, so ${this.nm(st.id)} stays in the main room this round.`); continue; }
+      let gi = 0; groups.forEach((g, i) => { if (g.ids.length < groups[gi].ids.length) gi = i; });
+      groups[gi].ids.push(st.id); groups[gi].uuids.push(this.cur[st.id] as string);
+      this.log('warn', `${this.nm(st.missing[0])} is missing, so ${this.nm(st.id)} joins ${groups[gi].ids.filter((x) => x !== st.id).map((x) => this.nm(x)).join(' and ')} this round.`);
     }
     const present = Object.keys(this.s.people).map((id) => this.cur[id]).filter((u): u is string => !!u);
     return { groups, present };

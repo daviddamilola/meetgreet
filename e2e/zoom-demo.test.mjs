@@ -14,7 +14,7 @@ for (let i = 0; i < n && picked < 9; i++) { const t = await rows.nth(i).innerTex
 console.log('selected', picked);
 const rooms = p.locator('section', { has: p.getByRole('heading', { name: 'Rooms' }) });
 await rooms.getByRole('button', { name: '3', exact: true }).click();
-await p.locator('#budget').fill('7');
+await p.locator('#budget').fill('8');
 await p.getByText('Rooms of up to', { exact: false }).first().waitFor().catch(() => {});
 console.log('coverage:', await p.getByTestId('coverage').innerText());
 console.log('rounds:', await p.getByTestId('rounds-fixed').innerText());

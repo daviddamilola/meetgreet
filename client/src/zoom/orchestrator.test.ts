@@ -23,25 +23,20 @@ async function setup(speed: number, n: number, s: Settings) {
 }
 
 describe('Orchestrator (return strategy)', () => {
-  it('5 participants: 5 rounds, every pair exactly once, one breather per round', async () => {
+  it('5 participants: 5 rounds, every pair at least once, nobody left in the main room', async () => {
     const t = await setup(1000, 5, settings());
     orch!.start();
     await until(() => t.state?.phase === 'finished');
     expect(t.state.totalRounds).toBe(5);
     expect(t.fake.history).toHaveLength(5);
-    const seen = new Map<string, number>(); const breathers = new Set<string>();
+    const seen = new Set<string>();
     for (const h of t.fake.history) {
       const inRooms = h.rooms.flat();
-      expect(h.rooms.filter((r) => r.length).every((r) => r.length === 2)).toBe(true);
-      expect(inRooms).toHaveLength(4);
-      const b = t.all.map((p) => p.screenName).filter((n) => !inRooms.includes(n));
-      expect(b).toHaveLength(1);
-      breathers.add(b[0]);
-      for (const r of h.rooms) if (r.length === 2) { const k = [...r].sort().join('|'); seen.set(k, (seen.get(k) ?? 0) + 1); }
+      expect(h.rooms.filter((r) => r.length).map((r) => r.length).sort()).toEqual([2, 3]);
+      expect(inRooms.sort()).toEqual(t.all.map((p) => p.screenName).sort());
+      for (const r of h.rooms) for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) seen.add([r[i], r[j]].sort().join('|'));
     }
     expect(seen.size).toBe(10);
-    expect([...seen.values()].every((v) => v === 1)).toBe(true);
-    expect(breathers.size).toBe(5);
     for (const p of ['opening', 'running', 'closing', 'waitingReturn', 'finished']) expect(t.phases).toContain(p);
     expect(t.rounds).toEqual([0, 1, 2, 3, 4]);
     expect(t.fake.isOpen).toBe(false);
@@ -116,11 +111,11 @@ describe('Orchestrator (groups)', () => {
     expect(t.fake.isOpen).toBe(false);
   });
 
-  it('10 people, rooms of 4: sizes 4,3,3', async () => {
+  it('10 people, rooms of 4: sizes 5,5 (nobody left out)', async () => {
     const t = await setup(1000, 10, settings({ roomSize: 4, rounds: 2 }));
     orch!.start();
     await until(() => t.state?.phase === 'finished');
-    for (const h of t.fake.history) expect(h.rooms.filter((r) => r.length).map((r) => r.length).sort()).toEqual([3, 3, 4]);
+    for (const h of t.fake.history) expect(h.rooms.filter((r) => r.length).map((r) => r.length).sort()).toEqual([5, 5]);
   });
 
   it('direct strategy with groups of 3 assigns everyone every round', async () => {

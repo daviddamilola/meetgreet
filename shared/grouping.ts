@@ -1,6 +1,6 @@
 import { buildSchedule } from './pairing';
 
-export type Group = string[]; // participant ids in one room; a group of 1 = that person stays in the main room
+export type Group = string[]; // participant ids in one room (never 1 person when there are at least 2 people)
 
 /** Lower bound on rounds for everyone to meet everyone with rooms of `size`. */
 export function roundsToMeetAll(n: number, size: number): number {
@@ -29,6 +29,19 @@ export function coverage(ids: string[], rounds: Group[][], team?: TeamOf): { met
   return { met: seen.size, total, fraction: total ? seen.size / total : 0, repeats, teammateClashes };
 }
 
+/**
+ * Room sizes for n people with a target of `size` per room. Nobody is left out: there are floor(n / size)
+ * rooms and the remainder is spread over them, so some rooms take one extra person. If the remainder
+ * would need two extras, or (with teams) a room would be bigger than the largest team, more rooms are used instead.
+ */
+export function roomSizes(n: number, size: number, largestTeam = 0): number[] {
+  if (n < 2) return n ? [n] : [];
+  let count = Math.max(1, Math.floor(n / size));
+  if (n - count * size > count) count = Math.ceil(n / size);
+  count = Math.min(n, Math.max(count, largestTeam, 1));
+  return Array.from({ length: count }, (_, i) => Math.floor(n / count) + (i < n % count ? 1 : 0));
+}
+
 /** Small deterministic PRNG so previews are stable for the same inputs. */
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -37,20 +50,32 @@ function rng(seed: number) {
 
 /**
  * Rooms of up to `size` people, `rounds` rounds, minimising repeated encounters.
- * size === 2 uses the exact round-robin (every pair once; odd counts give a breather = group of 1),
- * and `rounds` caps it. For size > 2 each round is a greedy partition improved by swap search.
- * Group sizes are as even as possible: n = 25, size 4 -> rooms of 4,4,4,4,3,3,3 (never over `size`).
+ * Nobody is left out: there are floor(n / size) rooms and the remainder is spread over them, so some
+ * rooms hold one extra person (n = 25, size 4 -> 6 rooms of 5,4,4,4,4,4; n = 3, size 2 -> one room of 3).
+ * size === 2 uses the exact round-robin (every pair once) and, for odd counts, seats the person who
+ * would sit out with the pair they have met least. `rounds` caps the schedule.
  */
 export function buildGroupSchedule(ids: string[], size: number, rounds: number, seed = 1, team?: TeamOf): Group[][] {
   const n = ids.length;
   if (n < 2 || size < 2 || rounds < 1) return [];
-  if (size === 2 && !team) {
-    return buildSchedule(ids, 'g').slice(0, rounds).map((pairs) => pairs.map((p) => (p.b ? [p.a, p.b] : [p.a])));
-  }
-  const roomCount = Math.ceil(n / size);
-  const sizes = Array.from({ length: roomCount }, (_, i) => Math.floor(n / roomCount) + (i < n % roomCount ? 1 : 0));
-  const met = new Map<string, number>(); // "a|b" -> times met
   const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  if (size === 2 && !team) {
+    const met = new Map<string, number>();
+    const bump = (g: Group) => { for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const k = key(g[i], g[j]); met.set(k, (met.get(k) ?? 0) + 1); } };
+    return buildSchedule(ids, 'g').slice(0, rounds).map((pairs) => {
+      const groups: Group[] = pairs.filter((p) => p.b).map((p) => [p.a, p.b as string]);
+      const solo = pairs.find((p) => !p.b);
+      if (solo && groups.length) {
+        // odd count: the odd one out joins the pair they have met least, instead of sitting out
+        let bi = 0, bc = Infinity;
+        groups.forEach((g, i) => { const c = (met.get(key(solo.a, g[0])) ?? 0) + (met.get(key(solo.a, g[1])) ?? 0); if (c < bc) { bc = c; bi = i; } });
+        groups[bi] = [...groups[bi], solo.a];
+      }
+      groups.forEach(bump);
+      return groups.map((g) => [...g].sort());
+    });
+  }
+  const met = new Map<string, number>(); // "a|b" -> times met
   const CLASH = 1000; // teammates in one room cost far more than any repeat
   const same = (a: string, b: string) => !!team && team(a) !== undefined && team(a) === team(b);
   const cost = (g: Group) => { let c = 0; for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) c += same(g[i], g[j]) ? CLASH : (met.get(key(g[i], g[j])) ?? 0); return c; };
@@ -59,6 +84,9 @@ export function buildGroupSchedule(ids: string[], size: number, rounds: number, 
   const byTeam = new Map<string, string[]>();
   if (team) for (const id of ids) { const t = team(id) ?? `_${id}`; byTeam.set(t, [...(byTeam.get(t) ?? []), id]); }
   const teamList = [...byTeam.values()];
+  const sizes = roomSizes(n, size, Math.max(0, ...teamList.map((m) => m.length)));
+  const roomCount = sizes.length;
+  const cap = Math.max(...sizes);
   const rand = rng(seed);
   const out: Group[][] = [];
   const totalCost = (gs: Group[]) => gs.reduce((c, g) => c + cost(g), 0);
@@ -73,11 +101,14 @@ export function buildGroupSchedule(ids: string[], size: number, rounds: number, 
         teamList.forEach((members, t) => members.forEach((id, i) => {
           // place into the first room with space, starting at a shifted index
           let k = (i + r * t) % roomCount;
-          for (let tries = 0; tries < roomCount && rooms[k].length >= size; tries++) k = (k + 1) % roomCount;
+          for (let tries = 0; tries < roomCount && rooms[k].length >= cap; tries++) k = (k + 1) % roomCount;
           rooms[k].push(id);
         }));
-        cand = rooms;
-      } else {
+        const lens = rooms.map((g) => g.length);
+        // keep the structured start only if it is as even as the target sizes; otherwise shuffle instead
+        if (Math.max(...lens) - Math.min(...lens) <= 1 && Math.min(...lens) >= 2) cand = rooms;
+      }
+      if (!cand.length) {
         const order = [...ids];
         for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
         let at = 0;

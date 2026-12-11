@@ -1,21 +1,39 @@
 import { describe, it, expect } from 'vitest';
-import { buildGroupSchedule, coverage, roundsToMeetAll } from './grouping';
+import { buildGroupSchedule, coverage, roomSizes, roundsToMeetAll } from './grouping';
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
 
 describe('buildGroupSchedule', () => {
-  it('size 2 equals the exact round-robin', () => {
+  it('size 2, even count equals the exact round-robin', () => {
+    const r = buildGroupSchedule(ids(6), 2, 99);
+    expect(r.length).toBe(5);
+    expect(coverage(ids(6), r)).toMatchObject({ met: 15, total: 15, repeats: 0 });
+  });
+  it('size 2, odd count: nobody sits out, the odd one joins a pair', () => {
     const r = buildGroupSchedule(ids(5), 2, 99);
     expect(r.length).toBe(5);
-    expect(coverage(ids(5), r)).toMatchObject({ met: 10, total: 10, repeats: 0 });
+    for (const round of r) {
+      expect(round.flat().sort()).toEqual(ids(5).sort());
+      expect(round.map((g) => g.length).sort()).toEqual([2, 3]);
+    }
+    expect(coverage(ids(5), r).fraction).toBe(1);
+    expect(buildGroupSchedule(ids(3), 2, 2)).toEqual([[['p0', 'p1', 'p2']], [['p0', 'p1', 'p2']]]);
   });
-  it('never exceeds the room size and seats everyone each round', () => {
-    for (const [n, size] of [[25, 4], [24, 4], [13, 3], [25, 6], [7, 5]] as const) {
+  it('roomSizes spreads the remainder, one extra per room', () => {
+    expect(roomSizes(25, 4)).toEqual([5, 4, 4, 4, 4, 4]);
+    expect(roomSizes(3, 2)).toEqual([3]);
+    expect(roomSizes(9, 2)).toEqual([3, 2, 2, 2]);
+    expect(roomSizes(7, 5)).toEqual([4, 3]); // two extras would be needed: use another room instead
+    expect(roomSizes(24, 5, 5)).toEqual([5, 5, 5, 5, 4]); // never fewer rooms than the largest team
+  });
+  it('seats everyone each round in rooms of size or size + 1', () => {
+    for (const [n, size] of [[25, 4], [24, 4], [13, 3], [25, 6], [9, 2], [10, 4]] as const) {
       const r = buildGroupSchedule(ids(n), size, 6);
       expect(r.length).toBe(6);
       for (const round of r) {
         expect(round.flat().sort()).toEqual(ids(n).sort());
-        for (const g of round) { expect(g.length).toBeLessThanOrEqual(size); expect(g.length).toBeGreaterThanOrEqual(2); }
+        expect(round.length).toBe(Math.floor(n / size));
+        for (const g of round) { expect(g.length).toBeLessThanOrEqual(size + 1); expect(g.length).toBeGreaterThanOrEqual(size); }
       }
     }
   });
