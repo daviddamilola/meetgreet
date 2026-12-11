@@ -90,7 +90,7 @@ export default function ZoomApp() {
         {boot.status === 'ready' && !orch && boot.me.unsupported.length > 0 && (
           <div style={{ marginBottom: 24 }}><BreakoutHelp title={`Zoom reports breakout-room controls are not available in this meeting (${boot.me.unsupported.join(', ')}). Check these before starting:`} /></div>
         )}
-        {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} onStart={start} initial={lastSettings} onRefresh={() => void refreshParticipants()} />}
+        {boot.status === 'ready' && !orch && <SetupView participants={boot.participants} selfUUID={boot.me.participantUUID} onStart={start} initial={lastSettings} onRefresh={() => void refreshParticipants()} />}
         {boot.status === 'ready' && orch && orch.state.phase !== 'finished' && <LiveView o={orch.o} state={orch.state} settings={lastSettings!} />}
         {boot.status === 'ready' && orch && orch.state.phase === 'finished' && <FinishedView state={orch.state} teamOf={lastSettings?.teamOf} onAgain={() => void reset()} />}
       </main>
@@ -99,12 +99,16 @@ export default function ZoomApp() {
 }
 
 /* ------------------------------------------------------------------ setup */
-function SetupView({ participants, onStart, initial, onRefresh }: { participants: ZoomParticipant[]; onStart: (s: Settings, selected: ZoomParticipant[]) => void; initial: Settings | null; onRefresh: () => void }) {
-  const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(participants.map((p) => [p.participantUUID, p.role !== 'host' && p.role !== 'coHost'])));
+function SetupView({ participants, selfUUID, onStart, initial, onRefresh }: { participants: ZoomParticipant[]; selfUUID: string; onStart: (s: Settings, selected: ZoomParticipant[]) => void; initial: Settings | null; onRefresh: () => void }) {
+  // The host (you) can never be in the rotation: Zoom refuses assignParticipantToBreakoutRoom for the host (error 10047),
+  // and the orchestration must run from the main room anyway. Co-hosts are left out by default but may be ticked.
+  const isSelf = (p: ZoomParticipant) => p.participantUUID === selfUUID || /^host$/i.test(p.role);
+  const isStaff = (p: ZoomParticipant) => isSelf(p) || /host/i.test(p.role);
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(participants.map((p) => [p.participantUUID, !isStaff(p)])));
   useEffect(() => {
     setChecked((c) => {
       const next = { ...c }; let changed = false;
-      for (const p of participants) if (!(p.participantUUID in next)) { next[p.participantUUID] = p.role !== 'host' && p.role !== 'coHost'; changed = true; }
+      for (const p of participants) if (!(p.participantUUID in next)) { next[p.participantUUID] = !isStaff(p); changed = true; }
       return changed ? next : c;
     });
   }, [participants]);
@@ -130,7 +134,7 @@ function SetupView({ participants, onStart, initial, onRefresh }: { participants
   const matched = allMembers.length - unmatched.length;
   const maxSize = teamOf ? Math.max(2, Math.min(6, teams.length)) : 6;
   const roomSize = Math.min(maxSize, picked ?? (teamOf ? maxSize : 2));
-  const selected = participants.filter((p) => checked[p.participantUUID]);
+  const selected = participants.filter((p) => checked[p.participantUUID] && !isSelf(p));
   const n = selected.length;
   const perRound = minutes + seat / 60;
   const byTime = Math.max(1, Math.floor(budget / perRound));
@@ -165,7 +169,7 @@ function SetupView({ participants, onStart, initial, onRefresh }: { participants
           <section className="card" aria-labelledby="who">
             <h2 id="who">Who is in the rotation</h2>
             <div className="row">
-              <Button variant="ghost" onClick={() => setChecked(Object.fromEntries(participants.map((p) => [p.participantUUID, true])))}>Select all</Button>
+              <Button variant="ghost" onClick={() => setChecked(Object.fromEntries(participants.map((p) => [p.participantUUID, !isSelf(p)])))}>Select all</Button>
               <Button variant="ghost" onClick={() => setChecked(Object.fromEntries(participants.map((p) => [p.participantUUID, false])))}>Select none</Button>
               <span className="muted small">{n} of {participants.length} selected</span>
               <Button variant="ghost" onClick={onRefresh} aria-label="Refresh participant list">Refresh</Button>
@@ -174,8 +178,8 @@ function SetupView({ participants, onStart, initial, onRefresh }: { participants
             <div className="stack" style={{ gap: 4 }}>
               {participants.map((p) => (
                 <label key={p.participantUUID} className="check" style={{ alignItems: 'center' }}>
-                  <input type="checkbox" style={{ margin: 0 }} checked={!!checked[p.participantUUID]} onChange={(e) => setChecked({ ...checked, [p.participantUUID]: e.target.checked })} />
-                  <span><strong>{p.screenName}</strong>{rawTeamOf(p.participantUUID) && <TeamTag name={rawTeamOf(p.participantUUID)!} />}{(p.role === 'host' || p.role === 'coHost') && <span className="muted small"> · {p.role === 'host' ? 'host' : 'co-host'}</span>}</span>
+                  <input type="checkbox" style={{ margin: 0 }} checked={!!checked[p.participantUUID] && !isSelf(p)} disabled={isSelf(p)} onChange={(e) => setChecked({ ...checked, [p.participantUUID]: e.target.checked })} />
+                  <span><strong>{p.screenName}</strong>{rawTeamOf(p.participantUUID) && <TeamTag name={rawTeamOf(p.participantUUID)!} />}{isSelf(p) ? <span className="muted small"> · you, host: stays in the main room</span> : /host/i.test(p.role) && <span className="muted small"> · co-host</span>}</span>
                 </label>
               ))}
               {participants.length === 0 && <span className="muted">Nobody else is in the meeting yet.</span>}
