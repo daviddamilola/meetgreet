@@ -158,10 +158,30 @@ export class Orchestrator {
     this.setPhase('finished');
   }
 
-  /** Re-fetch participants and re-match missing UUIDs by screen name. */
-  private async refreshPeople() {
-    let list: ZoomParticipant[];
-    try { list = await this.adapter.getParticipants(); } catch (e) { this.log('warn', `Could not refresh participants: ${msg(e)}`); return; }
+  /** Everyone the host can see: main-room participants plus people listed inside breakout rooms. */
+  private async locate(): Promise<{ list: ZoomParticipant[]; where: Map<string, string | null>; open: boolean }> {
+    const where = new Map<string, string | null>();
+    const list: ZoomParticipant[] = [];
+    const main = await this.adapter.getParticipants();
+    for (const p of main) { list.push(p); where.set(p.participantUUID, null); }
+    let open = false;
+    try {
+      const rooms = await this.adapter.getRooms();
+      open = rooms.open;
+      if (!this.loggedRoomShape) {
+        this.loggedRoomShape = true;
+        const diag = (this.adapter as { diagnostics?: string }).diagnostics;
+        this.log('info', `Room list check: open=${open}, ${rooms.rooms.length} rooms, ${rooms.rooms.reduce((n, r) => n + (r.participants?.length ?? 0), 0)} people listed in rooms.${diag ? ' ' + diag : ''}`);
+      }
+      for (const r of rooms.rooms) for (const p of r.participants ?? []) if (!where.has(p.participantUUID)) { list.push({ ...p, role: p.role ?? '' }); where.set(p.participantUUID, r.uuid); }
+    } catch (e) { this.log('warn', `Could not read the room list: ${msg(e)}`); }
+    return { list, where, open };
+  }
+
+  /** Re-fetch participants (main room and rooms) and re-match missing UUIDs by screen name. */
+  private async refreshPeople(): Promise<Map<string, string | null>> {
+    let list: ZoomParticipant[]; let where = new Map<string, string | null>();
+    try { ({ list, where } = await this.locate()); } catch (e) { this.log('warn', `Could not refresh participants: ${msg(e)}`); return where; }
     const byUuid = new Map(list.map((p) => [p.participantUUID, p]));
     const claimed = new Set<string>();
     for (const id of Object.keys(this.s.people)) { const c = this.cur[id]; if (c && byUuid.has(c)) claimed.add(c); }
@@ -178,13 +198,14 @@ export class Orchestrator {
         people[id] = { ...people[id], participantUUID: match.participantUUID };
         this.log('warn', `${name} rejoined with a new id; re-matched by name.`);
       } else {
-        if (c) this.log('error', `${name} is not in the main room right now; they sit out this round and rejoin when they are back.`);
+        if (c) this.log('error', `${name} is not in the meeting right now; they sit out this round and rejoin when they are back.`);
         this.cur[id] = null;
         absent.push(id);
       }
     }
     this.s = { ...this.s, people, absent };
     this.emit();
+    return where;
   }
 
   private effectiveGroups(r: number): { groups: EffGroup[]; present: string[] } {
@@ -260,12 +281,7 @@ export class Orchestrator {
 
   private async closeIfOpen() {
     try {
-      const { open, rooms } = await this.adapter.getRooms();
-      if (!this.loggedRoomShape) {
-        this.loggedRoomShape = true;
-        const diag = (this.adapter as { diagnostics?: string }).diagnostics;
-        this.log('info', `Room list check: open=${open}, ${rooms.length} rooms, ${rooms.reduce((n, r) => n + (r.participants?.length ?? 0), 0)} people listed in rooms.${diag ? ' ' + diag : ''}`);
-      }
+      const { open } = await this.adapter.getRooms();
       if (open) await this.adapter.close();
     } catch (e) { this.log('warn', `Closing rooms: ${msg(e)}`); }
   }
@@ -297,7 +313,7 @@ export class Orchestrator {
   private async roundDirect(r: number) {
     const t0 = Date.now();
     this.setPhase('opening', t0 + this.seatMs());
-    await this.refreshPeople();
+    const where = await this.refreshPeople();
     if (this.stopped) return;
     const { groups } = this.effectiveGroups(r);
     if (r === 0) {
@@ -310,7 +326,11 @@ export class Orchestrator {
     groups.forEach((g, i) => { const room = this.rooms[i]?.uuid ?? null; for (const uuid of g.uuids) moves.push({ uuid, room }); });
     const inPair = new Set(moves.map((m) => m.uuid));
     if (r > 0) for (const u of Object.values(this.cur)) if (u && !inPair.has(u)) moves.push({ uuid: u, room: null }); // people staying with the host wait in the main room
-    await this.assignAll(moves);
+    // Zoom rejects a no-op move (error 10078 when sending someone to the main room who is already there), so skip those.
+    const needed = moves.filter((m) => !(r > 0 && where.has(m.uuid) && (where.get(m.uuid) ?? null) === m.room));
+    const skipped = moves.length - needed.length;
+    if (skipped) this.log('info', `${skipped} ${skipped === 1 ? 'person is' : 'people are'} already where they need to be.`);
+    await this.assignAll(needed);
     if (this.stopped) return;
     if (r === 0) {
       await this.adapter.configure({ automaticallyMoveParticipantsIntoRooms: true, closeAfter: 0, countDown: 0, allowParticipantsReturnToMainSession: false });
