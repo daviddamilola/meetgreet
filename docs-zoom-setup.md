@@ -67,3 +67,11 @@ PUBLIC_URL=https://<your-domain>
 - Keep Zoom desktop client up to date (5.13+). If a participant leaves and rejoins, Zoom gives them a
   new id; the app re-matches by display name, so ask people to keep their names unchanged.
 - Demo without Zoom: open `https://<your-domain>/zoom?fake=1&speed=20` in a browser.
+
+## People who join late
+
+The roster is read again before every round. Anyone new in the meeting who is not the host, a co-host, or
+someone you left unticked at the start is added automatically and seated from the next round. The remaining
+rounds are replanned with the "already met" history kept, so earlier pairings still count. Their team is
+looked up by screen name against the pasted team list. The live view lists late joiners with a "leave out"
+link for anyone who should stay in the main room.

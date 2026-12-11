@@ -15,7 +15,10 @@ afterEach(() => { orch?.dispose(); fake?.dispose(); orch = null; fake = null; })
 
 async function setup(speed: number, n: number, s: Settings) {
   fake = new FakeZoomAdapter(speed);
-  const all = (await fake.getParticipants()).filter((p) => p.role === 'attendee').slice(0, n);
+  const everyone = await fake.getParticipants();
+  const all = everyone.filter((p) => p.role === 'attendee').slice(0, n);
+  const chosen = new Set(all.map((p) => p.participantUUID));
+  s = { ...s, ignore: [...(s.ignore ?? []), ...everyone.filter((p) => !chosen.has(p.participantUUID)).map((p) => p.participantUUID)] };
   const phases: string[] = []; const rounds: number[] = [];
   let state!: OrchestratorState;
   orch = new Orchestrator(fake, s, all, (st) => { state = st; if (phases[phases.length - 1] !== st.phase) phases.push(st.phase); if (st.phase === 'running' && rounds[rounds.length - 1] !== st.roundIndex) rounds.push(st.roundIndex); }, { speed });
@@ -124,6 +127,46 @@ describe('Orchestrator (groups)', () => {
     await until(() => t.state?.phase === 'finished');
     expect(t.state.totalRounds).toBe(2);
     expect(t.fake.calls.filter((c) => c === 'createRooms')).toHaveLength(1);
+  });
+});
+
+describe('late joiners', () => {
+  it('someone who joins after the start is seated from the next round', async () => {
+    const t = await setup(1000, 4, settings({ rounds: 3 }));
+    orch!.start();
+    await until(() => t.state?.phase === 'running' && t.state.roundIndex === 0);
+    const u = t.fake.addParticipant('Late Larry');
+    await until(() => t.state?.phase === 'finished');
+    expect(t.state.late).toEqual([u]);
+    expect(t.state.people[u].screenName).toBe('Late Larry');
+    expect(t.fake.history).toHaveLength(3);
+    expect(t.fake.history[0].rooms.flat()).not.toContain('Late Larry');
+    for (const h of t.fake.history.slice(1)) {
+      expect(h.rooms.flat()).toContain('Late Larry');
+      expect(h.rooms.filter((r) => r.length).map((r) => r.length).sort()).toEqual([2, 3]);
+    }
+    expect(t.state.log.some((l) => /Late Larry joined late/.test(l.text))).toBe(true);
+  });
+  it('the host and ignored people are never added', async () => {
+    const t = await setup(1000, 4, settings({ rounds: 2, ignore: ['skip-me'] }));
+    orch!.start();
+    await until(() => t.state?.phase === 'running');
+    t.fake.addParticipant('Co Host', 'coHost');
+    t.fake.participants.push({ participantUUID: 'skip-me', screenName: 'Skipped', role: 'attendee' }); t.fake.location.set('skip-me', null);
+    await until(() => t.state?.phase === 'finished');
+    expect(t.state.late).toEqual([]);
+    expect(Object.keys(t.state.people)).toHaveLength(4);
+  });
+  it('exclude() removes someone from later rounds', async () => {
+    const t = await setup(1000, 6, settings({ rounds: 3, strategy: 'direct' }));
+    orch!.start();
+    await until(() => t.state?.phase === 'running' && t.state.roundIndex === 0);
+    const victim = t.all[0].participantUUID;
+    orch!.exclude(victim);
+    expect(Object.keys(t.state.people)).toHaveLength(5);
+    expect(t.state.rounds[1].flat()).not.toContain(victim);
+    expect(t.state.rounds[2].flat().sort()).toEqual(t.all.slice(1).map((p) => p.participantUUID).sort());
+    await until(() => t.state?.phase === 'finished');
   });
 });
 

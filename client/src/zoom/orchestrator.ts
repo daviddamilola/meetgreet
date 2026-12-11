@@ -2,7 +2,14 @@ import { buildGroupSchedule, type Group } from '../../../shared/grouping';
 import type { ZoomAdapter, ZoomParticipant } from './adapter';
 
 export type Strategy = 'return' | 'direct';
-export interface Settings { minutes: number; seatChangeSeconds: number; strategy: Strategy; roomSize: number; rounds: number; teamOf?: (id: string) => string | undefined }
+export interface Settings {
+  minutes: number; seatChangeSeconds: number; strategy: Strategy; roomSize: number; rounds: number;
+  teamOf?: (id: string) => string | undefined;
+  /** Team lookup by screen name, for people who join after the start. */
+  teamOfName?: (screenName: string) => string | undefined;
+  /** Participant UUIDs never to add automatically (host, co-hosts, people left unticked at the start). */
+  ignore?: string[];
+}
 export type Phase = 'idle' | 'opening' | 'running' | 'paused' | 'closing' | 'waitingReturn' | 'finished' | 'error';
 export interface LogLine { at: number; level: 'info' | 'warn' | 'error'; text: string }
 export interface OrchestratorState {
@@ -18,6 +25,8 @@ export interface OrchestratorState {
   people: Record<string, ZoomParticipant>;
   /** ids (keys of `people`) that are currently missing from the meeting */
   absent: string[];
+  /** ids of people who joined after the start and were folded into later rounds */
+  late: string[];
   error?: string;
 }
 export interface OrchestratorOpts {
@@ -38,6 +47,8 @@ export class Orchestrator {
   private intervals = new Set<ReturnType<typeof setInterval>>();
   private sleepers = new Set<() => void>();
   private rooms: { uuid: string; name: string }[] = [];
+  private ignore: Set<string>;
+  private readonly size: number;
   private readonly speed: number;
   private readonly pollMs: number;
   private readonly gapMs: number;
@@ -50,10 +61,38 @@ export class Orchestrator {
     this.returnTimeoutMs = 60000 / this.speed;
     const people: Record<string, ZoomParticipant> = {};
     for (const p of participants) { people[p.participantUUID] = { ...p }; this.cur[p.participantUUID] = p.participantUUID; }
-    const size = Math.max(2, Math.min(6, Math.floor(settings.roomSize || 2)));
-    const rounds = buildGroupSchedule(participants.map((p) => p.participantUUID), size, Math.max(1, Math.floor(settings.rounds || 1)), 1, settings.teamOf);
+    this.ignore = new Set(settings.ignore ?? []);
+    this.size = Math.max(2, Math.min(6, Math.floor(settings.roomSize || 2)));
+    const rounds = buildGroupSchedule(participants.map((p) => p.participantUUID), this.size, Math.max(1, Math.floor(settings.rounds || 1)), 1, settings.teamOf);
     const mainRoom = rounds.map((r) => r.filter((g) => g.length < 2).flat());
-    this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, mainRoom, endsAt: null, log: [], people, absent: [] };
+    this.s = { phase: 'idle', roundIndex: 0, totalRounds: rounds.length, rounds, mainRoom, endsAt: null, log: [], people, absent: [], late: [] };
+  }
+
+  /** Team of a person by id, falling back to their screen name for late joiners. */
+  private teamOfId = (id: string): string | undefined => this.settings.teamOf?.(id) ?? this.settings.teamOfName?.(this.s.people[id]?.screenName ?? '');
+
+  /** Rebuild rounds `from` onwards for the current roster, remembering who has already met. */
+  private reschedule(from: number) {
+    const played = this.s.rounds.slice(0, from);
+    const left = this.s.totalRounds - from;
+    const ids = Object.keys(this.s.people);
+    const rest = left > 0 && ids.length >= 2 ? buildGroupSchedule(ids, this.size, left, 1 + from, this.teamOfId, played) : [];
+    const rounds = [...played, ...rest];
+    this.s = { ...this.s, rounds, mainRoom: rounds.map((r) => r.filter((g) => g.length < 2).flat()) };
+    this.emit();
+  }
+
+  /** Take someone out of the rotation (from the next round on) and stop adding them back automatically. */
+  exclude(id: string) {
+    const p = this.s.people[id];
+    if (!p) return;
+    this.ignore.add(p.participantUUID);
+    if (this.cur[id]) this.ignore.add(this.cur[id] as string);
+    const people = { ...this.s.people }; delete people[id]; delete this.cur[id];
+    this.s = { ...this.s, people, absent: this.s.absent.filter((x) => x !== id), late: this.s.late.filter((x) => x !== id) };
+    const from = this.s.phase === 'opening' ? this.s.roundIndex : this.s.roundIndex + 1;
+    this.reschedule(Math.min(from, this.s.totalRounds));
+    this.log('info', `${p.screenName} is out of the rotation from round ${Math.min(from, this.s.totalRounds - 1) + 1}; they stay in the main room.`);
   }
 
   get state() { return this.s; }
@@ -113,7 +152,7 @@ export class Orchestrator {
   }
 
   /* ---------------- plumbing ---------------- */
-  private emit() { if (!this.disposed) this.onState({ ...this.s, log: [...this.s.log], people: { ...this.s.people }, absent: [...this.s.absent] }); }
+  private emit() { if (!this.disposed) this.onState({ ...this.s, log: [...this.s.log], people: { ...this.s.people }, absent: [...this.s.absent], late: [...this.s.late] }); }
   private log(level: LogLine['level'], text: string) {
     this.s = { ...this.s, log: [...this.s.log, { at: Date.now(), level, text }].slice(-300) };
     this.emit();
@@ -179,7 +218,7 @@ export class Orchestrator {
   }
 
   /** Re-fetch participants (main room and rooms) and re-match missing UUIDs by screen name. */
-  private async refreshPeople(): Promise<Map<string, string | null>> {
+  private async refreshPeople(round = this.s.roundIndex): Promise<Map<string, string | null>> {
     let list: ZoomParticipant[]; let where = new Map<string, string | null>();
     try { ({ list, where } = await this.locate()); } catch (e) { this.log('warn', `Could not refresh participants: ${msg(e)}`); return where; }
     const byUuid = new Map(list.map((p) => [p.participantUUID, p]));
@@ -203,7 +242,22 @@ export class Orchestrator {
         absent.push(id);
       }
     }
-    this.s = { ...this.s, people, absent };
+    // Newcomers: visible, not matched to anyone in the roster, not staff, not deliberately left out.
+    const late = [...this.s.late];
+    const added: string[] = [];
+    for (const p of list) {
+      if (claimed.has(p.participantUUID) || this.ignore.has(p.participantUUID) || /host/i.test(p.role ?? '')) continue;
+      if (Object.values(people).some((x) => x.participantUUID === p.participantUUID)) continue;
+      people[p.participantUUID] = { ...p };
+      this.cur[p.participantUUID] = p.participantUUID;
+      late.push(p.participantUUID); added.push(p.participantUUID);
+    }
+    this.s = { ...this.s, people, absent, late };
+    if (added.length) {
+      this.reschedule(round);
+      const team = (id: string) => { const t = this.teamOfId(id); return t ? ` (${t})` : ''; };
+      this.log('info', `${added.map((id) => people[id].screenName + team(id)).join(', ')} joined late and ${added.length === 1 ? 'is' : 'are'} in from round ${round + 1}. Later rounds were replanned.`);
+    }
     this.emit();
     return where;
   }
@@ -331,6 +385,12 @@ export class Orchestrator {
       this.rooms = (await this.adapter.createRooms(names)).map((x) => ({ uuid: x.uuid, name: x.name }));
     }
     const moves: { uuid: string; room: string | null }[] = [];
+    if (groups.length > this.rooms.length) {
+      // Rooms were created once at the start; a bigger roster now needs more. Fold the extra groups into the smallest existing ones.
+      const extra = groups.splice(this.rooms.length);
+      for (const g of extra) { let gi = 0; groups.forEach((x, i) => { if (x.ids.length < groups[gi].ids.length) gi = i; }); groups[gi].ids.push(...g.ids); groups[gi].uuids.push(...g.uuids); }
+      this.log('warn', `Only ${this.rooms.length} rooms exist in this mode, so ${extra.length} extra group${extra.length === 1 ? '' : 's'} joined other rooms.`);
+    }
     groups.forEach((g, i) => { const room = this.rooms[i]?.uuid ?? null; for (const uuid of g.uuids) moves.push({ uuid, room }); });
     const inPair = new Set(moves.map((m) => m.uuid));
     if (r > 0) for (const u of Object.values(this.cur)) if (u && !inPair.has(u)) moves.push({ uuid: u, room: null }); // people staying with the host wait in the main room

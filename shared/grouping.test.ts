@@ -45,6 +45,19 @@ describe('buildGroupSchedule', () => {
     const more = coverage(ids(n), buildGroupSchedule(ids(n), size, rounds + 4));
     expect(more.fraction).toBeGreaterThan(0.97);
   });
+  it('history seeds the met counts so rescheduled rounds avoid repeats', () => {
+    const played = [[['p0', 'p1'], ['p2', 'p3']]];
+    for (let seed = 1; seed < 6; seed++) {
+      const rest = buildGroupSchedule(ids(4), 2, 1, seed, undefined, played);
+      expect(rest).toHaveLength(1);
+      expect(rest[0].flat().sort()).toEqual(ids(4));
+      expect(coverage(ids(4), [...played, ...rest]).repeats).toBe(0);
+    }
+    // a late joiner (p4) folded into a pairs schedule: everyone seated, no repeat of the played pair
+    const more = buildGroupSchedule(ids(5), 2, 1, 1, undefined, played);
+    expect(more[0].flat().sort()).toEqual(ids(5));
+    expect(coverage(ids(5), [...played, ...more]).repeats).toBe(0);
+  });
   it('is deterministic for a seed', () => {
     expect(buildGroupSchedule(ids(10), 3, 3, 7)).toEqual(buildGroupSchedule(ids(10), 3, 3, 7));
   });

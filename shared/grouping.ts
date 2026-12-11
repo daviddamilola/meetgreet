@@ -53,14 +53,16 @@ function rng(seed: number) {
  * Nobody is left out: there are floor(n / size) rooms and the remainder is spread over them, so some
  * rooms hold one extra person (n = 25, size 4 -> 6 rooms of 5,4,4,4,4,4; n = 3, size 2 -> one room of 3).
  * size === 2 uses the exact round-robin (every pair once) and, for odd counts, seats the person who
- * would sit out with the pair they have met least. `rounds` caps the schedule.
+ * would sit out with the pair they have met least. `rounds` caps the schedule. `history` (rounds already
+ * played, possibly with other people) seeds the "met before" counts, for rescheduling when someone joins late.
  */
-export function buildGroupSchedule(ids: string[], size: number, rounds: number, seed = 1, team?: TeamOf): Group[][] {
+export function buildGroupSchedule(ids: string[], size: number, rounds: number, seed = 1, team?: TeamOf, history: Group[][] = []): Group[][] {
   const n = ids.length;
   if (n < 2 || size < 2 || rounds < 1) return [];
   const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-  if (size === 2 && !team) {
-    const met = new Map<string, number>();
+  const met = new Map<string, number>(); // "a|b" -> times met (seeded from rounds already played)
+  for (const round of history) for (const g of round) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const k = key(g[i], g[j]); met.set(k, (met.get(k) ?? 0) + 1); }
+  if (size === 2 && !team && !history.length) {
     const bump = (g: Group) => { for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const k = key(g[i], g[j]); met.set(k, (met.get(k) ?? 0) + 1); } };
     return buildSchedule(ids, 'g').slice(0, rounds).map((pairs) => {
       const groups: Group[] = pairs.filter((p) => p.b).map((p) => [p.a, p.b as string]);
@@ -75,7 +77,6 @@ export function buildGroupSchedule(ids: string[], size: number, rounds: number, 
       return groups.map((g) => [...g].sort());
     });
   }
-  const met = new Map<string, number>(); // "a|b" -> times met
   const CLASH = 1000; // teammates in one room cost far more than any repeat
   const same = (a: string, b: string) => !!team && team(a) !== undefined && team(a) === team(b);
   const cost = (g: Group) => { let c = 0; for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) c += same(g[i], g[j]) ? CLASH : (met.get(key(g[i], g[j])) ?? 0); return c; };

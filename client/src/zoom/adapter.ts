@@ -244,6 +244,13 @@ export class FakeZoomAdapter implements ZoomAdapter {
     this.participants = this.participants.filter((p) => p.participantUUID !== uuid);
     this.location.delete(uuid); this.assignments.delete(uuid); this.emit();
   }
+  /** Someone new joins the meeting (lands in the main room). Returns their UUID. */
+  addParticipant(screenName: string, role = 'attendee') {
+    const uuid = `late-${++this.seq}`;
+    this.participants.push({ participantUUID: uuid, screenName, role });
+    this.location.set(uuid, null); this.emit();
+    return uuid;
+  }
   /** Leave and rejoin: same screen name, new UUID. Returns the new UUID. */
   rejoin(uuid: string) {
     const p = this.participants.find((x) => x.participantUUID === uuid);

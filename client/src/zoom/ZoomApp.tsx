@@ -234,7 +234,12 @@ function SetupView({ participants, selfUUID, onStart, initial, onRefresh }: { pa
             <span className="muted small" data-testid="total-exact" style={{ display: 'block' }}>Exactly {(Math.round(total * 10) / 10).toString()} min in total</span></div>
           {cov && <p style={{ margin: 0 }} data-testid="coverage">{coverageText(n, cov, !!teamOf)}</p>}
           <p style={{ margin: 0 }}>{n < 2 ? 'Select at least two people to start.' : bigger > 0 ? `Nobody sits out: ${bigger} room${bigger === 1 ? ' has' : 's have'} ${roomSize + 1} people instead of ${roomSize}.` : smaller > 0 ? 'Nobody sits out: rooms are as even as possible.' : 'Rooms are all the same size and nobody sits out.'}</p>
-          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({ minutes, seatChangeSeconds: seat, strategy, roomSize, rounds, teamOf }, selected)}>Start rotation</Button>
+          <Button variant="amber" pill full disabled={n < 2} onClick={() => onStart({
+            minutes, seatChangeSeconds: seat, strategy, roomSize, rounds, teamOf,
+            teamOfName: hasTeams ? (name) => { const m = matchNames(teams.flatMap((t) => t.members), [{ participantUUID: '_', screenName: name }]); const hit = teams.find((t) => t.members.some((x) => m.get(x) === '_')); return hit?.name; } : undefined,
+            ignore: participants.filter((p) => isSelf(p) || !checked[p.participantUUID]).map((p) => p.participantUUID),
+          }, selected)}>Start rotation</Button>
+          <p className="muted small" style={{ margin: 0 }}>People who join after the start are added automatically from the next round. Unticked people are left out.</p>
         </aside>
       </div>
     </>
@@ -294,6 +299,7 @@ function LiveView({ o, state, settings }: { o: Orchestrator; state: Orchestrator
                 <tr><td style={cell}><strong>Main room</strong></td><td style={cell}>{mainNow.length ? tagged(mainNow) : 'nobody'}</td></tr>
               </tbody>
             </table>
+            {state.late.length > 0 && <p className="muted small" style={{ margin: '12px 0 0' }} data-testid="late-joiners">Joined late: {state.late.map((id, i) => <span key={id}>{i ? ', ' : ''}{label(id)}{settings.teamOf?.(id) ?? settings.teamOfName?.(name(id)) ? <TeamTag name={(settings.teamOf?.(id) ?? settings.teamOfName?.(name(id)))!} /> : null} <button type="button" className="linkish" onClick={() => o.exclude(id)} title="Keep this person in the main room from the next round">leave out</button></span>)}</p>}
           </section>
           <section className="card" aria-labelledby="log"><h2 id="log">Activity</h2><LogList state={state} /></section>
         </div>
