@@ -1,4 +1,5 @@
-import { Controller, Get, Logger, Req, Res } from '@nestjs/common';
+import { Controller, Get, Logger, Post, Req, Res } from '@nestjs/common';
+import { PAGES, renderPage } from './pages';
 import { randomBytes } from 'crypto';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -66,10 +67,40 @@ export class ZoomController {
     return { configured: this.zoom.isConfigured(), clientId: this.zoom.getClientId() };
   }
 
+  /** Zoom event subscriptions: URL validation challenge and the required app_deauthorized event. */
+  @Post('webhook')
+  webhook(@Req() req: any, @Res() res: any) {
+    const raw: string = typeof req.rawBody === 'string' ? req.rawBody : req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body ?? {});
+    if (!this.zoom.webhookSecret) return res.status(503).json({ error: 'ZOOM_WEBHOOK_SECRET not set' });
+    if (!this.zoom.verifyWebhook(req.headers['x-zm-signature'], req.headers['x-zm-request-timestamp'], raw)) {
+      this.log.warn('webhook signature rejected');
+      return res.status(401).json({ error: 'bad signature' });
+    }
+    const body = req.body ?? {};
+    if (body.event === 'endpoint.url_validation') return res.status(200).json(this.zoom.validationResponse(String(body.payload?.plainToken ?? '')));
+    if (body.event === 'app_deauthorized') {
+      // Nothing to delete: this app stores no user data (names and ids live only in the host's Zoom client while the app is open).
+      this.log.log(`app deauthorized by user ${body.payload?.user_id ?? '?'} account ${body.payload?.account_id ?? '?'}`);
+    } else {
+      this.log.log(`webhook event ${body.event ?? '?'}`);
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  /** Terms, privacy, support and documentation pages required for Marketplace distribution. */
+  @Get(['privacy', 'terms', 'support', 'docs'])
+  page(@Req() req: any, @Res() res: any) {
+    const key = req.path.replace(/^\/zoom\//, '').replace(/\/$/, '') as keyof typeof PAGES;
+    const html = renderPage(key, this.zoom.publicUrl);
+    if (!html) return res.status(404).type('text/plain').send('not found');
+    for (const [k, v] of Object.entries(OWASP_HEADERS)) res.setHeader(k, v);
+    res.type('html').send(html);
+  }
+
   @Get(['', '*'])
   home(@Req() req: any, @Res() res: any) {
     const p: string = req.path;
-    if (/^\/zoom\/(install|oauth|api)(\/|$)/.test(p)) return res.status(404).json({ error: 'Not found' });
+    if (/^\/zoom\/(install|oauth|api|webhook|privacy|terms|support|docs)(\/|$)/.test(p)) return res.status(404).json({ error: 'Not found' });
     const file = join(publicDir, 'zoom.html');
     if (!existsSync(file)) return res.status(404).type('text/plain').send('zoom app not built');
     const hdr = req.headers['x-zoom-app-context'];

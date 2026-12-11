@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { createDecipheriv, createCipheriv, createHash, randomBytes } from 'crypto';
+import { createDecipheriv, createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 export interface ZoomContext {
   typ?: string;
@@ -31,7 +31,7 @@ export function decryptContextWithSecret(header: string, secret: string): ZoomCo
   if (iv.length !== ivLen || aad.length !== aadLen || cipher.length !== cipherLen || tag.length !== 16) {
     throw new Error('malformed zoom context');
   }
-  const d = createDecipheriv('aes-256-gcm', keyFor(secret), iv);
+  const d = createDecipheriv('aes-256-gcm', keyFor(secret), iv, { authTagLength: 16 });
   d.setAAD(aad);
   d.setAuthTag(tag);
   const plain = Buffer.concat([d.update(cipher), d.final()]);
@@ -41,7 +41,7 @@ export function decryptContextWithSecret(header: string, secret: string): ZoomCo
 /** Same scheme, for tests only. */
 export function encryptContext(payload: object, secret: string, aad = 'zoom'): string {
   const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', keyFor(secret), iv);
+  const c = createCipheriv('aes-256-gcm', keyFor(secret), iv, { authTagLength: 16 });
   const aadBuf = Buffer.from(aad);
   c.setAAD(aadBuf);
   const cipher = Buffer.concat([c.update(JSON.stringify(payload), 'utf8'), c.final()]);
@@ -106,5 +106,23 @@ export class ZoomService {
 
   decryptContext(header: string): ZoomContext {
     return decryptContextWithSecret(header, this.clientSecret);
+  }
+
+  /** Zoom "Secret Token" from the app's Feature > Access page; used to verify webhook calls. */
+  get webhookSecret() { return process.env.ZOOM_WEBHOOK_SECRET || ''; }
+
+  /** Verify x-zm-signature = "v0=" + HMAC-SHA256(`v0:${timestamp}:${rawBody}`, secret); timestamp must be within 5 min. */
+  verifyWebhook(signature: string | undefined, timestamp: string | undefined, rawBody: string): boolean {
+    if (!this.webhookSecret || !signature || !timestamp) return false;
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+    const expected = `v0=${createHmac('sha256', this.webhookSecret).update(`v0:${timestamp}:${rawBody}`).digest('hex')}`;
+    const a = Buffer.from(expected); const b = Buffer.from(signature);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Answer to Zoom's endpoint.url_validation challenge. */
+  validationResponse(plainToken: string) {
+    return { plainToken, encryptedToken: createHmac('sha256', this.webhookSecret).update(plainToken).digest('hex') };
   }
 }

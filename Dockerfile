@@ -17,5 +17,6 @@ COPY server/package*.json ./server/
 RUN cd server && npm ci --omit=dev
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/server/public ./server/public
+USER node
 EXPOSE 3000
 CMD ["node", "server/dist/server/src/main.js"]

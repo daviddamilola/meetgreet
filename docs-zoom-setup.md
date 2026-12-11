@@ -75,3 +75,31 @@ someone you left unticked at the start is added automatically and seated from th
 rounds are replanned with the "already met" history kept, so earlier pairings still count. Their team is
 looked up by screen name against the pasted team list. The live view lists late joiners with a "leave out"
 link for anyone who should stay in the main room.
+
+## Sharing the app outside your account (beta URL)
+
+Zoom lets anyone with a link add a user-level app during beta: up to 100 users, link valid 4 weeks,
+extendable twice. Steps:
+
+1. **Secret Token.** In the Marketplace app, open *Features > Access*, copy the Secret Token and set it on
+   Railway: `railway variables --set ZOOM_WEBHOOK_SECRET=<token>`. Turn on *Event Subscriptions*, set the
+   endpoint to `https://<your domain>/zoom/webhook`, click *Validate*, and add the event
+   *App Deauthorization* (`app_deauthorized`).
+2. **Company details.** Set `APP_COMPANY`, `SUPPORT_EMAIL`, `SUPPORT_HOURS`, `SUPPORT_SLA` and optionally
+   `SUPPORT_PHONE` on Railway. They fill the pages below; redeploy after changing them.
+3. **App listing links** (*Basic Information* / *App Listing*):
+   - Privacy Policy: `https://<domain>/zoom/privacy`
+   - Terms of Use: `https://<domain>/zoom/terms`
+   - Support: `https://<domain>/zoom/support`
+   - Documentation: `https://<domain>/zoom/docs`
+4. **Technical Design** page: paste `docs/security/technical-design.md`.
+5. **Beta Test tab**: request to share outside your account. Attach:
+   - `docs/security/ssdlc.md` (SSDLC), `security-policy.md`, `incident-response.md`,
+     `vulnerability-management.md` (Zoom asks for any three; attach all four)
+   - SAST result: `docs/security/scans/semgrep.txt` (0 findings)
+   - DAST result: `docs/security/scans/zap-report.html`
+   - the Privacy Policy URL
+6. Zoom replies in 3 to 4 business days. Share the *Publishable URL* from the Beta Test tab; participants
+   who are not hosts never need to install anything.
+
+Replace every `[Company name]` / `[support email]` placeholder in `docs/security/*.md` before uploading.

@@ -6,7 +6,7 @@ import { join } from 'path';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: { origin: true } });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: { origin: true }, rawBody: true });
   const publicDir = join(__dirname, '..', '..', '..', 'public');
   app.useStaticAssets(publicDir);
   // SPA fallback: registered before init so it runs before Nest's 404 handler; skips API and socket paths.
