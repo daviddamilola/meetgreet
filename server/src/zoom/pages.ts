@@ -22,6 +22,12 @@ type V = ReturnType<typeof vars>;
 
 const shell = (v: V, title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${esc(v.app)}</title>
+<meta name="description" content="${esc(title)} for ${esc(v.app)}, automatic speed networking in Zoom breakout rooms.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#3d3fdb">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Speed Meet"><meta property="og:title" content="${esc(title)} · ${esc(v.app)}">
+<meta property="og:description" content="Automatic speed networking inside Zoom. Set a time budget and group size; the app plans the rounds, builds the breakout rooms and rotates everyone until all have met.">
+<meta property="og:image" content="${esc(v.url)}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(v.url)}/og.png">
 <style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:720px;margin:3em auto;padding:0 1.25em;line-height:1.55;color:#171a2e;background:#f3f4fa}
 h1{font-size:1.9em;margin-bottom:.2em}h2{margin-top:1.8em;font-size:1.2em}nav a{margin-right:1em;color:#3d3fdb}footer{margin-top:3em;font-size:.9em;color:#555}code{background:#e8e9f3;padding:0 .3em;border-radius:4px}</style></head>
 <body><nav><a href="/zoom/docs">Documentation</a><a href="/zoom/support">Support</a><a href="/zoom/terms">Terms of Use</a><a href="/zoom/privacy">Privacy Policy</a></nav>

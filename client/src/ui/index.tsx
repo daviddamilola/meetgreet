@@ -58,8 +58,9 @@ export function Avatar({ name, size = 44, tone = 'light', outlined, dashed }: { 
 export function Logo() {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, color: 'inherit' }}>
-      <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32" style={{ display: 'block', flex: 'none' }}>
-        <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="3" /><circle cx="16" cy="16" r="6.5" fill="currentColor" />
+      <svg aria-hidden="true" width="30" height="30" viewBox="0 0 512 512" style={{ display: 'block', flex: 'none' }}>
+        <rect width="512" height="512" rx="112" fill="var(--accent, #3d3fdb)" /><circle cx="256" cy="256" r="168" fill="none" stroke="#fff" strokeWidth="40" /><circle cx="256" cy="256" r="76" fill="#f5a524" />
+        <circle cx="256" cy="88" r="30" fill="#fff" /><circle cx="424" cy="256" r="30" fill="#fff" /><circle cx="256" cy="424" r="30" fill="#fff" /><circle cx="88" cy="256" r="30" fill="#fff" />
       </svg>
       <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 22, letterSpacing: '-0.02em' }}>Speed Meet</span>
     </span>
