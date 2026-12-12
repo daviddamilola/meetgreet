@@ -1,6 +1,6 @@
 # Technical Design: Speed Meet for Zoom
 
-*Fill in on the Zoom Marketplace "Technical Design" page. Company: [Company name].*
+*Fill in on the Zoom Marketplace "Technical Design" page. Company: Afribioanalytics.*
 
 ## Purpose
 A Zoom App that lets a meeting host run speed-networking rounds. It plans rooms (pairs or small groups,

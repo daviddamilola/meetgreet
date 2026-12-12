@@ -1,6 +1,6 @@
 # Secure Software Development Lifecycle (SSDLC)
 
-*Company: [Company name]. Product: Speed Meet for Zoom. Owner: [name, role]. Effective 11 December 2026.*
+*Company: Afribioanalytics. Product: Speed Meet for Zoom. Owner: [name, role]. Effective 11 December 2026.*
 
 ## 1. Scope
 Covers all code in the `meetgreet` repository: the Zoom App client, the NestJS server and the

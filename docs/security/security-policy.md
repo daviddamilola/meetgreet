@@ -1,6 +1,6 @@
 # Information Security Policy
 
-*Company: [Company name]. Effective 11 December 2026. Review: annually.*
+*Company: Afribioanalytics. Effective 11 December 2026. Review: annually.*
 
 ## Purpose
 Protect the confidentiality, integrity and availability of the Speed Meet for Zoom service and the

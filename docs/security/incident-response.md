@@ -1,6 +1,6 @@
 # Incident Response Plan
 
-*Company: [Company name]. Contact: [support email]. Effective 11 December 2026.*
+*Company: Afribioanalytics. Contact: confilifebio@gmail.com. Effective 11 December 2026.*
 
 ## Definitions
 A **security incident** is any event that compromises or threatens the confidentiality, integrity or
@@ -15,7 +15,7 @@ Marketplace accounts, a vulnerability being exploited, or a dependency compromis
 | S3 | Hardening gap, misconfiguration without exposure | Fix in next release |
 
 ## Process
-1. **Detect**: reports to [support email], Railway alerts, Zoom notifications, dependency advisories.
+1. **Detect**: reports to confilifebio@gmail.com, Railway alerts, Zoom notifications, dependency advisories.
 2. **Triage** (owner: maintainer on duty): confirm, assign severity, open an incident note with a timeline.
 3. **Contain**: rotate the affected secret (Zoom client secret, Secret Token, Railway token);
    redeploy; if needed unlist the app or disable the install route by removing ZOOM_CLIENT_ID.
@@ -27,6 +27,6 @@ Marketplace accounts, a vulnerability being exploited, or a dependency compromis
    the SSDLC checklist.
 
 ## Contacts
-- Primary: [name], [support email], [phone if any]
+- Primary: [name], confilifebio@gmail.com, [phone if any]
 - Hosting: Railway support
 - Platform: Zoom Developer Support
